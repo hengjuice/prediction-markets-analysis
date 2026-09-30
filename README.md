@@ -1,5 +1,8 @@
 # Moreton Trading Console
 
+Moreton is a trading console for prediction markets, including platforms such
+as Kalshi and Polymarket.
+
 A Polymarket trading bot and dashboard, built on top of the Trading Desk API
 (see [`TRADER_GUIDE.md`](TRADER_GUIDE.md)). It manages positions with
 stop-loss/take-profit, places and edits limit orders, and shows live
