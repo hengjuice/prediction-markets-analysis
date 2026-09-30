@@ -1,0 +1,37 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.conda/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local databases and runtime logs
+*.sqlite3
+*.db
+*.log
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Editor and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,148 @@
+.category-tabs {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.category-tab {
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease);
+  white-space: nowrap;
+}
+
+.category-tab:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.category-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+  box-shadow: 0 1px 2px var(--accent-soft);
+}
+
+.category-chip {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  margin-right: 0.4rem;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.market-search {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.market-search input {
+  flex: 1;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  background: var(--surface);
+  color: var(--text);
+  transition: border-color 0.15s var(--ease);
+}
+
+.market-search input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.market-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.market-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
+}
+
+.market-row:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.market-row .market-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.market-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.market-question {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.market-meta {
+  font-size: 0.72rem;
+  margin-top: 0.2rem;
+}
+
+.market-outcomes {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.outcome-pill {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.32rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s var(--ease), transform 0.1s var(--ease);
+}
+
+.outcome-pill:hover:not(:disabled) {
+  background: var(--accent);
+  color: white;
+}
+
+.outcome-pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.outcome-pill:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
