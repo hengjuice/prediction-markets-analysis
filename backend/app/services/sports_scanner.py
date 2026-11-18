@@ -78,8 +78,16 @@ class SportsBettingBot:
                 except TradingDeskError:
                     continue
                 price = market_parsing.number(estimate, "price", "estimated_price", "execution_price")
-                fee_rate = market_parsing.number(fee, "fee_rate", default=0)
-                effective_cost = price * (1 + fee_rate * (1 - price))
+                # Unknown fee data must never make a strategy look profitable.
+                try:
+                    from app.services.order_rules import decimal_value
+                    fee_rate = float(decimal_value(fee["fee_rate"]))
+                    exponent = float(decimal_value(fee.get("fee_exponent", 1)))
+                    if fee_rate < 0 or not 0 <= exponent <= 10 or not 0 < price < 1:
+                        continue
+                except (KeyError, ValueError, TypeError):
+                    continue
+                effective_cost = price + fee_rate * (price * (1 - price)) ** exponent
                 edge = probability - effective_cost
                 if edge < self.config.min_edge:
                     continue

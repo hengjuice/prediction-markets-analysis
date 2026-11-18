@@ -536,3 +536,11 @@ td.market-cell {
     gap: 1.25rem;
   }
 }
+
+
+.trading-desk-connection { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; font-size: 0.8rem; color: var(--text-faint); }
+.bulk-order-toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.bulk-cancel-modal { max-height: 90vh; overflow-y: auto; }
+.bulk-order-list { max-height: 18rem; overflow-y: auto; margin: 0.75rem 0; }
+.bulk-order-row { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.6rem 0; border-bottom: 1px solid var(--border); font-size: 0.8rem; overflow-wrap: anywhere; }
+.bulk-cancel-modal select { max-width: 100%; }

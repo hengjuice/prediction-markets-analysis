@@ -5,34 +5,22 @@ exiting a position.
 """
 from __future__ import annotations
 
+import asyncio
+import math
+from datetime import datetime, timezone
+
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
 from app.services import market_parsing
 
 
 async def get_quote(client: TradingDeskClient, token_id: str, side: str, amount: float) -> dict:
-    best_bid = None
-    best_ask = None
     try:
-        book = await client.orderbook(token_id)
-        bid_prices = [
-            market_parsing.number(level, "price") for level in (book.get("bids") or [])
-        ]
-        ask_prices = [
-            market_parsing.number(level, "price") for level in (book.get("asks") or [])
-        ]
-        # Levels aren't guaranteed sorted — best bid is the highest price a
-        # buyer's offering, best ask is the lowest price a seller wants.
-        best_bid = max(bid_prices) if bid_prices else None
-        best_ask = min(ask_prices) if ask_prices else None
-    except (TradingDeskError, ValueError):
-        pass
-
-    last_price = None
-    try:
-        quote = await client.last_trade_price(token_id)
-        last_price = market_parsing.number(quote, "price", "last_trade_price", "last_price", default=None)
-    except (TradingDeskError, ValueError):
-        pass
+        prices = await get_market_prices(client, token_id)
+    except TradingDeskError:
+        prices = {"best_bid": None, "best_ask": None, "last_price": None}
+    best_bid = prices["best_bid"]
+    best_ask = prices["best_ask"]
+    last_price = prices["last_price"]
 
     estimated_price = None
     estimated_fill_error = None
@@ -59,4 +47,45 @@ async def get_quote(client: TradingDeskClient, token_id: str, side: str, amount:
         "estimated_price": estimated_price,
         "estimated_fill_error": estimated_fill_error,
         "slippage_pct": slippage_pct,
+    }
+
+
+def _valid_price(value):
+    try:
+        price = float(value)
+    except (ValueError, TypeError):
+        return None
+    return price if math.isfinite(price) and 0 <= price <= 1 else None
+
+
+async def get_market_prices(client: TradingDeskClient, token_id: str) -> dict:
+    """Read-only top of book and last trade; no size or fill estimate needed."""
+    book, last = await asyncio.gather(
+        client.orderbook(token_id), client.last_trade_price(token_id), return_exceptions=True
+    )
+    warnings = []
+    best_bid = best_ask = last_price = None
+    book_valid = isinstance(book, dict)
+    if book_valid:
+        bids = [_valid_price(level.get("price")) for level in (book.get("bids") or []) if isinstance(level, dict)]
+        asks = [_valid_price(level.get("price")) for level in (book.get("asks") or []) if isinstance(level, dict)]
+        best_bid = max((p for p in bids if p is not None), default=None)
+        best_ask = min((p for p in asks if p is not None), default=None)
+    else:
+        warnings.append("Order book unavailable")
+    if isinstance(last, dict):
+        for key in ("price", "last_trade_price", "last_price"):
+            last_price = _valid_price(last.get(key))
+            if last_price is not None:
+                break
+    if last_price is None:
+        warnings.append("Last trade price unavailable")
+    if not book_valid and last_price is None:
+        raise TradingDeskError(502, "Live market prices are unavailable")
+    return {
+        "token_id": token_id, "best_bid": best_bid, "best_ask": best_ask,
+        "last_price": last_price,
+        "spread": best_ask - best_bid if best_ask is not None and best_bid is not None else None,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "warnings": warnings,
     }

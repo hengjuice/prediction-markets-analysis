@@ -26,6 +26,11 @@ from app.db.models import Position as PositionRow
 from app.services import market_parsing
 from app.services.labels import resolve_market_label
 from app.services.team_signals import Position
+from app.services.order_lock import serialized_order_update
+from app.db.base import session_factory
+from app.services.fill_ledger import cached_history, cached_fills, history_status
+from app.services.execution_accounting import inventory_cycles, closed_execution_rows, submission_orders
+from app.monitor.resolution_sync import settlement_price
 
 __all__ = ["Position", "conditional_shares", "enter_positions", "manual_exit",
            "recover_positions", "reconcile_positions", "resolved_market_rows",
@@ -48,22 +53,37 @@ async def conditional_shares(
 
 
 async def _upsert_position(
-    session: AsyncSession, position: Position, status: str = "OPEN", strategy: str = "managed_team_bets"
+    session: AsyncSession, position: Position, status: str = "OPEN", strategy: str = "managed_team_bets", protection: dict | None = None
 ) -> None:
     existing = await session.scalar(select(PositionRow).where(PositionRow.token_id == position.token_id))
     if existing:
+        if existing.status != "OPEN":
+            existing.exit_request_id = None
+            existing.opened_at = datetime.now(timezone.utc)
         existing.team = position.team
         existing.question = position.question
-        existing.entry_price = position.entry_price
-        existing.shares = position.shares
+        if existing.status == "OPEN":
+            total = existing.shares + position.shares
+            existing.entry_price = (existing.entry_price * existing.shares + position.entry_price * position.shares) / total
+            existing.shares = total
+        else:
+            existing.entry_price = position.entry_price
+            existing.shares = position.shares
+            existing.closed_at = existing.closed_reason = existing.exit_price = None
+            existing.exit_price_source = None
+            existing.stop_loss_enabled = True
+            existing.take_profit_enabled = True
+            existing.trailing_stop = None
+            existing.trailing_high_water = None
+        existing.entry_price_source = "estimate"
+        existing.entry_fee_basis = None
         existing.status = status
         if position.condition_id:
             existing.condition_id = position.condition_id
         if position.close_by:
             existing.close_by = position.close_by
     else:
-        session.add(
-            PositionRow(
+        existing = PositionRow(
                 token_id=position.token_id,
                 condition_id=position.condition_id or None,
                 strategy=strategy,
@@ -74,7 +94,11 @@ async def _upsert_position(
                 status=status,
                 close_by=position.close_by,
             )
-        )
+        session.add(existing)
+    for name, value in (protection or {}).items():
+        setattr(existing, name, value)
+    if protection and "trailing_stop" in protection:
+        existing.trailing_high_water = None
     await session.commit()
 
 
@@ -84,6 +108,7 @@ async def enter_positions(
     positions: list[Position],
     stake: float,
     strategy: str = "managed_team_bets",
+    protection: dict | None = None,
 ) -> list[Position]:
     entered: list[Position] = []
     for position in positions:
@@ -108,13 +133,23 @@ async def enter_positions(
         position.shares = after_shares - previous_shares
         if position.shares <= 0:
             continue
-        await _upsert_position(session, position, strategy=strategy)
+        await _upsert_position(session, position, strategy=strategy, protection=protection)
         entered.append(position)
     return entered
 
 
+@serialized_order_update
 async def manual_exit(client: TradingDeskClient, session: AsyncSession, row: PositionRow) -> dict:
     """Sell an open position's full share count at market and mark it closed."""
+    from app.db.models import PendingOrder
+    from app.services.pending_orders import cancel_pending_order
+    await session.refresh(row)
+    resting = await session.scalar(select(PendingOrder).where(
+        PendingOrder.position_id == row.id, PendingOrder.purpose == "exit", PendingOrder.status == "OPEN"))
+    if resting is not None:
+        await cancel_pending_order(client, session, resting)
+    if row.status != "OPEN" or row.shares <= 0:
+        return {"already_closed": True}
     exit_price: float | None = None
     try:
         quote = await client.last_trade_price(row.token_id)
@@ -133,61 +168,52 @@ async def manual_exit(client: TradingDeskClient, session: AsyncSession, row: Pos
     row.closed_at = datetime.now(timezone.utc)
     row.closed_reason = "Manual exit"
     row.exit_price = exit_price
+    row.exit_price_source = "estimate"
     await session.commit()
     return result
 
 
-async def recover_positions(client: TradingDeskClient) -> list[Position]:
-    history = await client.trade_history()
-    trades = history.get("trades", []) if isinstance(history, dict) else []
-    cost_by_token: dict[str, float] = {}
-    shares_by_token: dict[str, float] = {}
-    market_by_token: dict[str, str] = {}
-    for trade in trades:
-        if not isinstance(trade, dict) or str(trade.get("status", "")).upper() != "CONFIRMED":
-            continue
-        token_id = str(trade.get("asset_id") or "")
-        if not token_id or str(trade.get("side", "")).upper() != "BUY":
-            continue
-        shares = float(trade.get("size", 0))
-        price = float(trade.get("price", 0))
-        shares_by_token[token_id] = shares_by_token.get(token_id, 0) + shares
-        cost_by_token[token_id] = cost_by_token.get(token_id, 0) + shares * price
-        market_by_token[token_id] = str(trade.get("market") or "")
+async def _cached_history(client, session=None):
+    if session is not None:
+        return await cached_history(client, session)
+    async with session_factory() as own_session:
+        return await cached_history(client, own_session)
 
-    positions: list[Position] = []
-    for token_id, bought_shares in shares_by_token.items():
-        try:
-            shares = await conditional_shares(client, token_id, refresh=True)
-        except TradingDeskError:
+
+async def recover_positions(client: TradingDeskClient, session=None) -> list[Position]:
+    if session is None:
+        async with session_factory() as own_session:
+            return await recover_positions(client, own_session)
+    coverage = await history_status(client, session)
+    if not coverage["history_complete"]:
+        return []
+    from app.db.models import PendingOrder, OrderSubmission
+    approved = set(await session.scalars(select(PendingOrder.clob_order_id).where(PendingOrder.purpose == "open")))
+    linked = submission_orders((await session.scalars(select(OrderSubmission))).all())
+    approved.update(order_id for order_id, info in linked.items()
+        if str((info["request"].get("body") or {}).get("side", "")).lower() == "buy")
+    if not approved:
+        return []
+    fills = await cached_fills(client, session)
+    recovered = []
+    for cycle in inventory_cycles(fills):
+        if cycle["quantity"] <= 0 or not cycle["basis_complete"] or cycle["time_ambiguous"]:
             continue
-        if shares <= 0.01:
-            continue  # dust left over from a sell that didn't fully clear to zero
-        market_id = market_by_token.get(token_id, "")
-        try:
-            detail = await client.market_detail(market_id)
-        except TradingDeskError:
+        buys = [fill for fill in cycle["fills"] if fill.side == "BUY"]
+        if not buys or any(fill.order_id not in approved for fill in buys):
             continue
-        if detail.get("closed"):
+        shares = await conditional_shares(client, cycle["token_id"], refresh=True)
+        if abs(float(cycle["quantity"]) - shares) > 0.0000005:
             continue
-        entry_price = cost_by_token[token_id] / bought_shares
-        team, question, _ = await resolve_market_label(client, market_id, token_id)
-        positions.append(
-            Position(
-                team=team,
-                question=question,
-                token_id=token_id,
-                entry_price=entry_price,
-                shares=shares,
-                condition_id=market_id,
-            )
-        )
-    return positions
+        label, question, _ = await resolve_market_label(client, cycle["condition_id"] or "", cycle["token_id"])
+        recovered.append(Position(label, question, cycle["token_id"], float(cycle["cost"] / cycle["quantity"]),
+            shares, cycle["condition_id"] or ""))
+    return recovered
 
 
 async def reconcile_positions(client: TradingDeskClient, session: AsyncSession) -> list[Position]:
     positions: list[Position] = []
-    history = await client.trade_history()
+    history = await _cached_history(client, session)
     market_by_token = {
         str(trade.get("asset_id")): str(trade.get("market"))
         for trade in history.get("trades", [])
@@ -201,7 +227,7 @@ async def reconcile_positions(client: TradingDeskClient, session: AsyncSession) 
             shares = await conditional_shares(client, row.token_id, refresh=True)
         except TradingDeskError:
             continue
-        market_id = market_by_token.get(row.token_id)
+        market_id = market_by_token.get(row.token_id) or row.condition_id
         if market_id and not row.condition_id:
             row.condition_id = market_id
         if market_id:
@@ -209,15 +235,10 @@ async def reconcile_positions(client: TradingDeskClient, session: AsyncSession) 
                 detail = await client.market_detail(market_id)
             except TradingDeskError:
                 continue
-            if detail.get("closed"):
-                token_info = next(
-                    (
-                        token for token in detail.get("tokens", [])
-                        if isinstance(token, dict) and str(token.get("token_id")) == row.token_id
-                    ),
-                    {},
-                )
-                row.exit_price = 1.0 if token_info.get("winner") else 0.0
+            payout = settlement_price(detail, row.token_id)
+            if payout is not None:
+                row.exit_price = payout
+                row.exit_price_source = "resolution"
                 row.status = "CLOSED_RESOLVED"
                 row.closed_at = datetime.now(timezone.utc)
                 row.closed_reason = "Market resolved"
@@ -233,233 +254,26 @@ async def reconcile_positions(client: TradingDeskClient, session: AsyncSession) 
             team, question, _ = await resolve_market_label(client, market_by_token.get(row.token_id, ""), row.token_id)
             row.team = team
             row.question = question
+        if abs(row.shares - shares) > 0.0000005:
+            # Wallet movements are not proof of an execution price/cost basis.
+            row.entry_price_source = "estimate"
+            row.entry_fee_basis = None
         row.shares = shares
         await session.commit()
         positions.append(Position(row.team, row.question, row.token_id, row.entry_price, row.shares))
     return positions
 
 
-async def resolved_market_rows(client: TradingDeskClient) -> list[dict[str, str]]:
-    history = await client.trade_history()
-    trades = [
-        trade for trade in history.get("trades", [])
-        if isinstance(trade, dict) and str(trade.get("status", "")).upper() == "CONFIRMED"
-    ]
-    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for trade in trades:
-        token = str(trade.get("asset_id") or "")
-        market = str(trade.get("market") or "")
-        if token and market:
-            grouped.setdefault((market, token), []).append(trade)
-
-    rows: list[dict[str, str]] = []
-    for (condition_id, token_id), token_trades in grouped.items():
-        try:
-            detail = await client.market_detail(condition_id)
-        except TradingDeskError:
-            continue
-        if not detail.get("closed"):
-            continue
-        question = str(detail.get("question") or "Unknown market")
-        token_info = next(
-            (token for token in detail.get("tokens", [])
-             if isinstance(token, dict) and str(token.get("token_id")) == token_id),
-            {},
-        )
-        outcome = str(token_info.get("outcome") or "Unknown")
-        buys = sum(float(t.get("size", 0)) for t in token_trades if str(t.get("side")).upper() == "BUY")
-        sells = sum(float(t.get("size", 0)) for t in token_trades if str(t.get("side")).upper() == "SELL")
-        buy_cost = sum(float(t.get("size", 0)) * float(t.get("price", 0)) for t in token_trades if str(t.get("side")).upper() == "BUY")
-        sell_value = sum(float(t.get("size", 0)) * float(t.get("price", 0)) for t in token_trades if str(t.get("side")).upper() == "SELL")
-        fees = sum(float(t.get("fee", 0) or 0) for t in token_trades)
-        remaining = max(0.0, buys - sells)
-        settlement = remaining if token_info.get("winner") else 0.0
-        pnl = sell_value + settlement - buy_cost - fees
-        result = "WON" if token_info.get("winner") else "LOST"
-        rows.append({
-            "market": question,
-            "outcome": outcome,
-            "shares": f"{remaining:.4f}",
-            "entry": f"{(buy_cost / buys) if buys else 0:.4f}",
-            "result": result,
-            "pnl": f"{pnl:+.4f}",
-        })
-    return rows
-
-
-_CLOSE_TYPE_LABELS = {
-    "CLOSED_STOP": "Stop-loss",
-    "CLOSED_TARGET": "Take-profit",
-    "CLOSED_MANUAL": "Manual",
-    "CLOSED_TIME": "Time exit",
-}
-
-
-def _position_outcome(row: PositionRow) -> str:
-    if row.team.endswith("]") and "[" in row.team:
-        return row.team.rsplit("[", 1)[1][:-1]
-    return "Yes"
-
-
-def _trade_match_time_iso(trade: dict[str, Any]) -> str | None:
-    raw = trade.get("match_time") or trade.get("last_update")
-    if raw is None:
-        return None
-    try:
-        return datetime.fromtimestamp(float(raw), tz=timezone.utc).isoformat()
-    except (TypeError, ValueError):
-        return None
-
-
-def _split_round_trips(token_trades: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """Split one token's trades (chronological) into round-trip cycles.
-
-    Without this, every trade ever made on a market — however many separate
-    times you entered and fully exited it — collapses into one aggregate row
-    forever, blending entry/exit prices across unrelated trades and making it
-    look like history is missing entries. A new cycle starts once the running
-    position returns to flat (bought size == sold size) and a later trade on
-    the same token arrives; only the *last* cycle can still be open (either
-    genuinely open, or awaiting market resolution).
-    """
-    ordered = sorted(token_trades, key=lambda t: float(t.get("match_time") or 0))
-    cycles: list[list[dict[str, Any]]] = []
-    current: list[dict[str, Any]] = []
-    running = 0.0
-    for trade in ordered:
-        side = str(trade.get("side", "")).upper()
-        size = float(trade.get("size", 0) or 0)
-        current.append(trade)
-        running += size if side == "BUY" else -size
-        if current and abs(running) < 1e-6:
-            cycles.append(current)
-            current = []
-            running = 0.0
-    if current:
-        cycles.append(current)
-    return cycles
+async def resolved_market_rows(client: TradingDeskClient, session=None) -> list[dict]:
+    if session is None:
+        async with session_factory() as own_session:
+            return await resolved_market_rows(client, own_session)
+    rows = await closed_execution_rows(client, session)
+    return [dict(market=row["market"], outcome=row["outcome"], shares=f'{row["shares"]:.4f}',
+        entry=f'{row["entry"]:.4f}', result=row["result"],
+        pnl=f'{row["pnl"]:+.4f}' if row["pnl"] is not None else "--")
+        for row in rows if row["close_type"] == "Resolved"]
 
 
 async def closed_trade_rows(client: TradingDeskClient, session: AsyncSession) -> list[dict[str, Any]]:
-    """Every fully-closed round-trip trade, reconstructed from the Trading
-    Desk API's own trade history — not just our local ``Position`` table.
-
-    This matters because a market-resolution close (``resolved_market_rows``'s
-    original scope) can always be rebuilt from trade history since the API
-    itself knows the market closed. But an *early* exit (stop-loss/take-profit/
-    manual, sold while the market was still active) previously showed up only
-    if our own DB still had the row — if that row was ever lost (a schema
-    migration, disk issue, anything), the trade vanished from history with no
-    way back. Here, "sold out fully while the market is still open" is
-    detected directly from trade history (sells fully covering buys, on a
-    still-active market) — the trade survives even if our DB doesn't.
-
-    Trades on the same token are split into round-trip cycles (see
-    ``_split_round_trips``) rather than merged into a single row, so
-    re-entering a market you've already exited shows as a distinct trade with
-    its own entry/exit/PnL instead of a blended lifetime average.
-
-    The one thing that genuinely only lives in our own DB is *why* an early
-    exit happened (stop-loss vs. take-profit vs. manual) — trade history just
-    shows a sell, not the reason. Because ``Position.token_id`` is unique,
-    our DB only ever remembers the reason for the *current* (most recent)
-    cycle on a token — older, already-superseded cycles fall back to the
-    generic label "Exited early" with the cycle's own last-fill timestamp.
-    """
-    reason_by_token: dict[str, tuple[str, str | None]] = {
-        row.token_id: (row.closed_reason or "Exited early", row.closed_at.isoformat() if row.closed_at else None)
-        for row in (
-            await session.scalars(select(PositionRow).where(PositionRow.status != "OPEN"))
-        ).all()
-    }
-
-    history = await client.trade_history()
-    trades = [
-        trade for trade in history.get("trades", [])
-        if isinstance(trade, dict) and str(trade.get("status", "")).upper() == "CONFIRMED"
-    ]
-    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for trade in trades:
-        token = str(trade.get("asset_id") or "")
-        market = str(trade.get("market") or "")
-        if token and market:
-            grouped.setdefault((market, token), []).append(trade)
-
-    rows: list[dict[str, Any]] = []
-    for (condition_id, token_id), token_trades in grouped.items():
-        cycles = _split_round_trips(token_trades)
-        if not cycles:
-            continue
-
-        try:
-            detail = await client.market_detail(condition_id)
-        except TradingDeskError:
-            continue
-        market_closed = bool(detail.get("closed"))
-        question = str(detail.get("question") or "Unknown market")
-        token_info = next(
-            (token for token in detail.get("tokens", [])
-             if isinstance(token, dict) and str(token.get("token_id")) == token_id),
-            {},
-        )
-        outcome = str(token_info.get("outcome") or "Unknown")
-
-        for index, cycle in enumerate(cycles):
-            is_last_cycle = index == len(cycles) - 1
-            buys = sum(float(t.get("size", 0)) for t in cycle if str(t.get("side")).upper() == "BUY")
-            sells = sum(float(t.get("size", 0)) for t in cycle if str(t.get("side")).upper() == "SELL")
-            buy_cost = sum(float(t.get("size", 0)) * float(t.get("price", 0)) for t in cycle if str(t.get("side")).upper() == "BUY")
-            sell_value = sum(float(t.get("size", 0)) * float(t.get("price", 0)) for t in cycle if str(t.get("side")).upper() == "SELL")
-            fees = sum(float(t.get("fee", 0) or 0) for t in cycle)
-            remaining = max(0.0, buys - sells)
-            # A fully-sold cycle rarely nets to *exactly* zero shares left
-            # (minimum tick sizes, balance-sync timing) — tolerate a small
-            # leftover as rounding noise rather than "still holding a
-            # fraction of a share", which would otherwise explode PnL% by
-            # dividing a normal PnL by a near-zero cost basis.
-            flat = remaining < max(0.01, buys * 0.01) if buys else True
-            still_open = is_last_cycle and not flat
-
-            if still_open and not market_closed:
-                continue  # this cycle is the live open position — not closed yet
-            entry = (buy_cost / buys) if buys else 0.0
-
-            if still_open:
-                # Market resolved while this (last) cycle was still holding.
-                settlement = remaining if token_info.get("winner") else 0.0
-                pnl = sell_value + settlement - buy_cost - fees
-                close_type = "Resolved"
-                result = "WON" if token_info.get("winner") else "LOST"
-                exit_price = 1.0 if token_info.get("winner") else 0.0
-                shares = remaining if remaining > 0 else sells
-                closed_at = reason_by_token.get(token_id, (None, None))[1] if is_last_cycle else None
-                closed_at = closed_at or _trade_match_time_iso(cycle[-1])
-            else:
-                pnl = sell_value - buy_cost - fees
-                if is_last_cycle:
-                    close_type, closed_at = reason_by_token.get(token_id, ("Exited early", None))
-                else:
-                    close_type, closed_at = "Exited early", None
-                closed_at = closed_at or _trade_match_time_iso(cycle[-1])
-                result = None
-                exit_price = sell_value / sells if sells else 0.0
-                shares = sells if sells else remaining
-
-            cost_basis = entry * shares
-            pnl_pct = (pnl / cost_basis) if cost_basis else None
-
-            rows.append(
-                {
-                    "market": question,
-                    "outcome": outcome,
-                    "shares": shares,
-                    "entry": entry,
-                    "exit": exit_price,
-                    "close_type": close_type,
-                    "result": result,
-                    "pnl": pnl,
-                    "pnl_pct": pnl_pct,
-                    "closed_at": closed_at,
-                }
-            )
-    return rows
+    return await closed_execution_rows(client, session)

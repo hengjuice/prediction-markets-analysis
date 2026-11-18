@@ -8,6 +8,10 @@ from sqlalchemy import select
 
 from app.api import (
     balance,
+    discovery,
+    trading_tools,
+    connection,
+    executions,
     markets,
     orders,
     pending_orders,
@@ -17,6 +21,7 @@ from app.api import (
     resolved,
     runs,
     strategies,
+    submissions,
     ws,
 )
 from app.api.strategies import DEFAULT_CONFIGS
@@ -25,6 +30,12 @@ from app.config import get_settings
 from app.db.base import ensure_schema_ready, session_factory
 from app.db.models import StrategyConfig
 from app.monitor.manager import MonitorManager
+from app.monitor.fill_sync import FillSyncManager
+from app.services.market_stream import AccountStream
+from app.monitor.watch_worker import WatchWorker
+from app.monitor.resolution_sync import ResolutionSync
+from app.monitor.position_prices import PositionPrices
+from app.services.polymarket_discovery import PolymarketDiscovery
 
 
 @asynccontextmanager
@@ -36,6 +47,7 @@ async def lifespan(app: FastAPI):
     )
     await client.login()
     app.state.trading_desk_client = client
+    app.state.polymarket_discovery = PolymarketDiscovery()
 
     poll_seconds = DEFAULT_CONFIGS["managed_team_bets"]["poll_seconds"]
     async with session_factory() as session:
@@ -46,17 +58,41 @@ async def lifespan(app: FastAPI):
             poll_seconds = row.config_json["poll_seconds"]
 
     monitor_manager = MonitorManager(client, session_factory, poll_seconds=poll_seconds)
-    await monitor_manager.start()
     app.state.monitor_manager = monitor_manager
+    fill_sync_manager = FillSyncManager(client, session_factory)
+    app.state.fill_sync_manager = fill_sync_manager
+    await fill_sync_manager.start()
+    def on_account_event():
+        fill_sync_manager.request_sync()
+        monitor_manager.poll_interval.wake.set()
+    account_stream = AccountStream(on_account_event)
+    app.state.account_stream = account_stream
+    watch_worker = WatchWorker(client, session_factory)
+    await account_stream.start()
+    await watch_worker.start()
 
     try:
+        await monitor_manager.start()
+        resolution_sync = ResolutionSync(client, session_factory, monitor_manager.broadcaster, monitor_manager.poll_interval.wake)
+        app.state.resolution_sync = resolution_sync
+        await resolution_sync.start()
+        app.state.position_prices = PositionPrices(session_factory,monitor_manager.broadcaster)
+        await app.state.position_prices.start()
         yield
     finally:
+        if hasattr(app.state,"position_prices"):
+            await app.state.position_prices.stop()
+        if hasattr(app.state, "resolution_sync"):
+            await app.state.resolution_sync.stop()
+        await account_stream.stop()
+        await watch_worker.stop()
         await monitor_manager.stop()
+        await fill_sync_manager.stop()
         try:
             await client.logout()
         except TradingDeskError:
             pass
+        await app.state.polymarket_discovery.close()
         await client.aclose()
 
 
@@ -81,6 +117,11 @@ app.include_router(portfolio.router)
 app.include_router(quotes.router)
 app.include_router(pending_orders.router)
 app.include_router(ws.router)
+app.include_router(connection.router)
+app.include_router(submissions.router)
+app.include_router(executions.router)
+app.include_router(trading_tools.router)
+app.include_router(discovery.router)
 
 
 @app.get("/api/health")

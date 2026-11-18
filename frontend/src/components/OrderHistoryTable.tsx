@@ -3,6 +3,7 @@ import {
   createColumnHelper,
   flexRender,
   getCoreRowModel,
+  getPaginationRowModel,
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
@@ -67,8 +68,22 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
         header: "Close Type",
         cell: (info) => <span className={closeTypeBadgeClass(info.row.original)}>{info.getValue()}</span>,
       }),
+      columnHelper.accessor("gross_pnl", {
+        header: "Gross PnL",
+        cell: (info) => info.getValue() == null ? "--" : info.getValue()!.toFixed(4),
+        meta: { align: "right", numeric: true },
+      }),
+      columnHelper.accessor("fees", {
+        header: "Trading fees",
+        cell: (info) => info.getValue() == null ? "Unavailable" : info.getValue()!.toFixed(4),
+        meta: { align: "right", numeric: true },
+      }),
+      columnHelper.display({
+        id: "basis", header: "Accounting",
+        cell: (info) => <span title="Mixed buy/sell timestamps may make the sequence within a second uncertain">{!info.row.original.basis_complete ? "Incomplete basis" : info.row.original.time_order_ambiguous ? "Time order uncertain" : "Confirmed fills"}{info.row.original.settlement_value !== null ? " + settlement entitlement" : ""}</span>,
+      }),
       columnHelper.accessor("pnl", {
-        header: "PnL",
+        header: "Net PnL",
         cell: (info) => (
           <span className={signClass(info.getValue())}>
             {info.getValue() !== null ? `${info.getValue()! >= 0 ? "+" : ""}${info.getValue()!.toFixed(4)}` : "--"}
@@ -96,6 +111,9 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
 
   const table = useReactTable({
     data: orders,
+    initialState: { pagination: { pageSize: 12 } },
+    autoResetPageIndex: false,
+    getPaginationRowModel: getPaginationRowModel(),
     columns,
     state: { sorting },
     onSortingChange: setSorting,
@@ -104,7 +122,7 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
   });
 
   return (
-    <div className="table-wrap">
+    <div><div className="table-wrap">
       <table>
         <thead>
           {table.getHeaderGroups().map((headerGroup) => (
@@ -141,6 +159,9 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
           ))}
         </tbody>
       </table>
-    </div>
+    </div><div className="table-pagination"><span>{table.getState().pagination.pageIndex * 12 + 1}–{Math.min((table.getState().pagination.pageIndex + 1) * 12, orders.length)} of {orders.length} positions</span>
+      <div><button className="btn btn-small" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}>Previous</button>
+      <button className="btn btn-small" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>Next</button></div>
+    </div></div>
   );
 }

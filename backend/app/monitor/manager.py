@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 
 from app.clients.trading_desk_client import TradingDeskClient
-from app.db.models import Position as PositionRow
+from app.db.models import Position as PositionRow, PendingOrder, OrderSubmission
 from app.monitor.broadcaster import Broadcaster
 from app.monitor.loop import DEFAULT_POLL_SECONDS, PollInterval, monitor_loop
 from app.services.managed_positions import reconcile_positions, recover_positions
+from app.services.order_reconciliation import reconcile_open_orders
 
 
 class MonitorManager:
@@ -43,13 +45,33 @@ class MonitorManager:
 
     async def start(self) -> None:
         async with self.session_factory() as session:
+            try:
+                await reconcile_open_orders(self.client, session)
+            except Exception:
+                await session.rollback()
+                logging.getLogger(__name__).exception("Startup order reconciliation failed; monitor will retry")
             await reconcile_positions(self.client, session)
             has_open = await session.scalar(
                 select(PositionRow.id).where(PositionRow.status == "OPEN").limit(1)
             )
             if has_open is None:
-                recovered = await recover_positions(self.client)
+                recovered = await recover_positions(self.client, session)
+                allowed_tokens = set(await session.scalars(select(PendingOrder.token_id).where(PendingOrder.purpose == "open")))
+                # Only previously approved managed entry orders are eligible
+                # for recovery; arbitrary historical wallet fills stay unmanaged.
+                for submission in (await session.scalars(select(OrderSubmission).where(
+                    OrderSubmission.operation.in_(["open", "strategy:managed_team_bets"])))).all():
+                    if submission.exchange_order_id and submission.request_json.get("side", "buy") == "buy":
+                        for request in submission.exchange_requests_json or []:
+                            body = request.get("body") or {}
+                            if body.get("side") == "buy" and body.get("token_id"):
+                                allowed_tokens.add(body["token_id"])
+                unmanaged_tokens = set(await session.scalars(
+                    select(PendingOrder.token_id).where(PendingOrder.purpose == "unmanaged")
+                ))
                 for position in recovered:
+                    if position.token_id in unmanaged_tokens or position.token_id not in allowed_tokens:
+                        continue
                     existing = await session.scalar(
                         select(PositionRow).where(PositionRow.token_id == position.token_id)
                     )

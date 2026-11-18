@@ -15,13 +15,20 @@ from fastapi import HTTPException
 from app.config import get_settings
 
 
-def assert_live_confirmed(confirm: bool) -> None:
-    settings = get_settings()
-    if str(settings.live_trading) != "1":
+def live_trading_enabled() -> bool:
+    return str(get_settings().live_trading) == "1"
+
+
+def assert_live_enabled() -> None:
+    if not live_trading_enabled():
         raise HTTPException(
             status_code=403,
             detail="live trading is disabled for this deployment (LIVE_TRADING != 1)",
         )
+
+
+def assert_live_confirmed(confirm: bool) -> None:
+    assert_live_enabled()
     if not confirm:
         raise HTTPException(
             status_code=400,

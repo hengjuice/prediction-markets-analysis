@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     user_email: str | None = None
     user_password: str | None = None
     live_trading: str = "0"
+    polymarket_user_stream_enabled: bool = False
+    polymarket_api_key: str | None = None
+    polymarket_api_secret: str | None = None
+    polymarket_api_passphrase: str | None = None
     database_url: str = "sqlite+aiosqlite:///./trading_console.sqlite3"
     cors_origins: list[str] = ["http://localhost:5173"]
 

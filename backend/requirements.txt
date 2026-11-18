@@ -6,3 +6,5 @@ pydantic-settings
 sqlalchemy[asyncio]
 aiosqlite
 alembic
+
+websockets>=14,<17

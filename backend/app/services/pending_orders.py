@@ -25,8 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
 from app.db.models import PendingOrder, Position as PositionRow, RunLog
 from app.services import market_parsing
+from app.services.order_rules import validate_order
+from app.safety import assert_live_enabled
+from app.services.order_lock import serialized_order_update
 
 
+@serialized_order_update
 async def place_open_limit_order(
     client: TradingDeskClient,
     session: AsyncSession,
@@ -39,9 +43,14 @@ async def place_open_limit_order(
     size: float,
     stop_loss: float | None,
     take_profit: float | None,
+    stop_loss_enabled: bool = True,
+    take_profit_enabled: bool = True,
     strategy: str = "managed_manual",
+    trailing_stop: float | None = None,
+    time_in_force: str = "GTC",
+    expiration: int | None = None,
 ) -> PendingOrder:
-    response = await client.place_limit_order(token_id, "buy", price, size, order_type="GTC")
+    response = await client.place_limit_order(token_id, "buy", price, size, order_type=time_in_force, condition_id=condition_id, **({"expiration":expiration} if expiration is not None else {}))
     clob_order_id = str(response.get("clob_order_id"))
     order = PendingOrder(
         clob_order_id=clob_order_id,
@@ -53,8 +62,10 @@ async def place_open_limit_order(
         purpose="open",
         question=question,
         outcome=outcome,
+        stop_loss_enabled=stop_loss_enabled, take_profit_enabled=take_profit_enabled,
         stop_loss=stop_loss,
         take_profit=take_profit,
+        trailing_stop=trailing_stop, time_in_force=time_in_force, expiration=expiration,
         strategy=strategy,
     )
     session.add(order)
@@ -71,14 +82,18 @@ async def place_open_limit_order(
     return order
 
 
+@serialized_order_update
 async def place_exit_limit_order(
-    client: TradingDeskClient, session: AsyncSession, position: PositionRow, price: float
+    client: TradingDeskClient, session: AsyncSession, position: PositionRow, price: float, *, time_in_force="GTC", expiration=None
 ) -> PendingOrder:
     """Rest a GTC sell for this position. Only one resting exit may be open
     at a time — otherwise it can race the monitor loop's own threshold-
     triggered market exit (see ``cancel_resting_exit`` in ``monitor/loop.py``)
     and end up trying to sell the same shares twice.
     """
+    await session.refresh(position)
+    if position.status != "OPEN" or position.shares <= 0:
+        raise ValueError("position is no longer open")
     existing_exit = await session.scalar(
         select(PendingOrder).where(
             PendingOrder.position_id == position.id,
@@ -90,7 +105,7 @@ async def place_exit_limit_order(
         raise ValueError(
             f"position {position.id} already has an open exit order ({existing_exit.clob_order_id})"
         )
-    response = await client.place_limit_order(position.token_id, "sell", price, position.shares, order_type="GTC")
+    response = await client.place_limit_order(position.token_id, "sell", price, position.shares, order_type=time_in_force, condition_id=position.condition_id, **({"expiration":expiration} if expiration is not None else {}))
     clob_order_id = str(response.get("clob_order_id"))
     order = PendingOrder(
         clob_order_id=clob_order_id,
@@ -99,7 +114,7 @@ async def place_exit_limit_order(
         side="sell",
         price=price,
         size=position.shares,
-        purpose="exit",
+        purpose="exit", time_in_force=time_in_force, expiration=expiration,
         question=position.question,
         outcome="",
         position_id=position.id,
@@ -120,15 +135,27 @@ async def place_exit_limit_order(
 
 
 async def cancel_pending_order(client: TradingDeskClient, session: AsyncSession, order: PendingOrder) -> None:
+    result = None
     try:
-        await client.cancel_order(order.clob_order_id)
+        result = await client.cancel_order(order.clob_order_id)
     except TradingDeskError as error:
         if error.status_code != 404:
             raise
-    order.status = "CANCELLED"
-    await session.commit()
+    # A fill can race cancellation. Reconcile the last matched quantity
+    # before a replacement or automatic exit can reuse those shares.
+    response = await client.get_order(order.clob_order_id)
+    if not isinstance(response, dict):
+        raise TradingDeskError(502, "Cancellation fill state is unknown; verify the order before retrying")
+    filled, cancelled, matched = _order_fill_status(response, order.size)
+    acknowledged = result.get("canceled", result.get("cancelled")) if isinstance(result, dict) else None
+    if acknowledged is True or (isinstance(acknowledged, list) and order.clob_order_id in acknowledged):
+        cancelled = True
+    if not filled and not cancelled:
+        raise TradingDeskError(409, "Exchange has not confirmed this order was cancelled")
+    await apply_order_fill(session, order, filled, cancelled, matched)
 
 
+@serialized_order_update
 async def edit_pending_order(
     client: TradingDeskClient,
     session: AsyncSession,
@@ -138,6 +165,12 @@ async def edit_pending_order(
     size: float | None = None,
     stop_loss: float | None = None,
     take_profit: float | None = None,
+    trailing_stop: float | None = None,
+    update_trailing: bool = False,
+    stop_loss_enabled: bool | None = None,
+    take_profit_enabled: bool | None = None,
+    time_in_force: str | None = None,
+    expiration: int | None = None,
 ) -> PendingOrder:
     """Change a resting order's price, size, and/or its stop-loss/take-profit.
 
@@ -156,12 +189,19 @@ async def edit_pending_order(
     stop_loss/take_profit change requested alongside carries over onto that
     replacement row.
     """
+    await session.refresh(order)
     if order.status != "OPEN":
         raise ValueError(f"order {order.id} is not open (status={order.status})")
-    if price is None and size is None and stop_loss is None and take_profit is None:
+    if price is None and size is None and stop_loss is None and take_profit is None and not update_trailing and time_in_force is None and expiration is None and stop_loss_enabled is None and take_profit_enabled is None:
         raise ValueError("provide at least one of price, size, stop_loss, take_profit")
 
-    if price is None and size is None:
+    if price is None and size is None and time_in_force is None and expiration is None:
+        if stop_loss_enabled is not None:
+            order.stop_loss_enabled = stop_loss_enabled
+        if take_profit_enabled is not None:
+            order.take_profit_enabled = take_profit_enabled
+        if update_trailing:
+            order.trailing_stop = trailing_stop
         if stop_loss is not None:
             order.stop_loss = stop_loss
         if take_profit is not None:
@@ -170,13 +210,35 @@ async def edit_pending_order(
         return order
 
     new_price = price if price is not None else order.price
-    new_size = size if size is not None else order.size
+    new_size = size if size is not None else max(0, order.size - (order.filled_size or 0))
     new_stop_loss = stop_loss if stop_loss is not None else order.stop_loss
     new_take_profit = take_profit if take_profit is not None else order.take_profit
 
+    new_duration = time_in_force or order.time_in_force or "GTC"
+    new_expiration = (expiration if expiration is not None else order.expiration) if new_duration == "GTD" else None
+    from app.services.advanced_order_rules import validate_duration
+    validate_duration(new_duration, new_expiration)
+    assert_live_enabled()
+    # Invalid replacement terms must leave the existing resting order intact.
+    await validate_order(client, order.token_id, order.condition_id, new_price, new_size)
+    if order.side == "sell":
+        from app.services.order_submission import sell_holdings
+        holdings = await sell_holdings(client, order.token_id)
+        own_remaining = max(0, order.size - (order.filled_size or 0))
+        if new_size > holdings["available_shares"] + own_remaining:
+            raise ValueError("Replacement exceeds owned shares; the original order was left intact")
     await cancel_pending_order(client, session, order)
+    if order.status == "FILLED":
+        raise ValueError("The original order filled during cancellation; no replacement was submitted")
+    if size is None:
+        new_size = max(0, order.size - (order.filled_size or 0))
+    if order.side == "sell":
+        from app.services.order_submission import sell_holdings
+        holdings = await sell_holdings(client, order.token_id)
+        if new_size > holdings["available_shares"]:
+            raise ValueError("Replacement exceeds the shares now available; no replacement was submitted")
 
-    response = await client.place_limit_order(order.token_id, order.side, new_price, new_size, order_type="GTC")
+    response = await client.place_limit_order(order.token_id, order.side, new_price, new_size, order_type=new_duration, condition_id=order.condition_id, **({"expiration":new_expiration} if new_expiration is not None else {}))
     clob_order_id = str(response.get("clob_order_id"))
     replacement = PendingOrder(
         clob_order_id=clob_order_id,
@@ -189,8 +251,12 @@ async def edit_pending_order(
         question=order.question,
         outcome=order.outcome,
         position_id=order.position_id,
+        stop_loss_enabled=order.stop_loss_enabled if stop_loss_enabled is None else stop_loss_enabled,
+        take_profit_enabled=order.take_profit_enabled if take_profit_enabled is None else take_profit_enabled,
         stop_loss=new_stop_loss,
         take_profit=new_take_profit,
+        trailing_stop=trailing_stop if update_trailing else order.trailing_stop,
+        time_in_force=new_duration, expiration=new_expiration,
         strategy=order.strategy,
     )
     session.add(replacement)
@@ -246,6 +312,7 @@ async def _market_has_closed(client: TradingDeskClient, condition_id: str) -> bo
     return bool(detail.get("closed"))
 
 
+@serialized_order_update
 async def check_pending_orders(client: TradingDeskClient, session: AsyncSession) -> None:
     pending = (
         await session.scalars(select(PendingOrder).where(PendingOrder.status == "OPEN"))
@@ -258,7 +325,7 @@ async def check_pending_orders(client: TradingDeskClient, session: AsyncSession)
                 continue
 
             filled, cancelled, matched = _order_fill_status(response, order.size)
-            if not filled and not cancelled:
+            if not filled and not cancelled and matched <= (order.filled_size or 0):
                 # A resting order on a market that has since closed/resolved
                 # can't fill any more — Polymarket purges it, which is why
                 # ``get_order`` returns that ambiguous ``null`` rather than a
@@ -279,86 +346,119 @@ async def check_pending_orders(client: TradingDeskClient, session: AsyncSession)
                     await session.commit()
                 continue
 
-            if cancelled and not filled:
-                order.status = "CANCELLED"
-                await session.commit()
-                continue
         except Exception:
             # One order's unexpected response shape must never abort the
             # whole cycle (and with it, the WebSocket broadcast) — skip it
             # this cycle and retry next time.
             continue
 
-        matched_size = matched if matched > 0 else order.size
+        await apply_order_fill(session, order, filled, cancelled, matched)
+
+
+async def apply_order_fill(session, order, filled, cancelled, matched):
+    cumulative_size = matched if matched > 0 else (order.size if filled else order.filled_size)
+    matched_size = max(0, cumulative_size - (order.filled_size or 0))
+    order.filled_size = max(order.filled_size or 0, cumulative_size)
+    if filled:
         order.status = "FILLED"
         order.filled_at = datetime.now(timezone.utc)
+    elif cancelled:
+        order.status = "CANCELLED"
+    if matched_size <= 0:
+        await session.commit()
+        return
 
-        if order.purpose == "open":
-            existing = await session.scalar(
-                select(PositionRow).where(PositionRow.token_id == order.token_id)
-            )
-            if existing is None:
-                session.add(
-                    PositionRow(
-                        token_id=order.token_id,
-                        condition_id=order.condition_id,
-                        strategy=order.strategy,
-                        team=f"{order.question} [{order.outcome}]",
-                        question=order.question,
-                        entry_price=order.price,
-                        shares=matched_size,
-                        status="OPEN",
-                        stop_loss=order.stop_loss if order.stop_loss is not None else 0.20,
-                        take_profit=order.take_profit if order.take_profit is not None else 0.50,
-                    )
+    if order.purpose == "unmanaged":
+        # Visibility does not authorize stop-loss/take-profit management.
+        await session.commit()
+        return
+
+    if order.purpose == "open":
+        existing = await session.scalar(
+            select(PositionRow).where(PositionRow.token_id == order.token_id)
+        )
+        if existing is None:
+            session.add(
+                PositionRow(
+                    token_id=order.token_id,
+                    condition_id=order.condition_id,
+                    strategy=order.strategy,
+                    team=f"{order.question} [{order.outcome}]",
+                    question=order.question,
+                    stop_loss_enabled=order.stop_loss_enabled, take_profit_enabled=order.take_profit_enabled,
+                    trailing_stop=order.trailing_stop, trailing_high_water=None,
+                    entry_price=order.price,
+                    shares=matched_size,
+                    status="OPEN",
+                    stop_loss=order.stop_loss if order.stop_loss is not None else 0.20,
+                    take_profit=order.take_profit if order.take_profit is not None else 0.50,
                 )
-            elif existing.status == "OPEN":
-                # Topping up an already-open position (a second limit buy on
-                # the same token while the first is still held) — average the
-                # fill into it rather than dropping it; the fill is real money
-                # spent either way.
-                total_shares = existing.shares + matched_size
-                if total_shares > 0:
-                    existing.entry_price = (
-                        existing.entry_price * existing.shares + order.price * matched_size
-                    ) / total_shares
-                existing.shares = total_shares
-            else:
-                # ``Position.token_id`` is unique, so re-entering a token we
-                # previously closed a position in can't insert a second row —
-                # without this branch the fill silently vanished from
-                # tracking (still a real, filled order on the exchange, just
-                # invisible here: no Open Positions row, no stop-loss/
-                # take-profit monitoring). Revive this row as the new open
-                # position instead of dropping the fill.
-                existing.condition_id = order.condition_id
-                existing.strategy = order.strategy
-                existing.team = f"{order.question} [{order.outcome}]"
-                existing.question = order.question
-                existing.entry_price = order.price
-                existing.shares = matched_size
-                existing.status = "OPEN"
-                existing.stop_loss = order.stop_loss if order.stop_loss is not None else 0.20
-                existing.take_profit = order.take_profit if order.take_profit is not None else 0.50
-                existing.opened_at = datetime.now(timezone.utc)
-                existing.closed_at = None
-                existing.closed_reason = None
-                existing.exit_price = None
+            )
+        elif existing.status == "OPEN":
+            # Topping up an already-open position (a second limit buy on
+            # the same token while the first is still held) — average the
+            # fill into it rather than dropping it; the fill is real money
+            # spent either way.
+            total_shares = existing.shares + matched_size
+            if total_shares > 0:
+                existing.entry_price = (
+                    existing.entry_price * existing.shares + order.price * matched_size
+                ) / total_shares
+            existing.shares = total_shares
+            if order.trailing_stop is not None:
+                existing.trailing_stop = order.trailing_stop
+            existing.entry_price_source = "estimate"
+            existing.entry_fee_basis = None
         else:
-            position = await session.get(PositionRow, order.position_id) if order.position_id else None
-            if position is not None and position.status == "OPEN":
+            # ``Position.token_id`` is unique, so re-entering a token we
+            # previously closed a position in can't insert a second row —
+            # without this branch the fill silently vanished from
+            # tracking (still a real, filled order on the exchange, just
+            # invisible here: no Open Positions row, no stop-loss/
+            # take-profit monitoring). Revive this row as the new open
+            # position instead of dropping the fill.
+            existing.condition_id = order.condition_id
+            existing.strategy = order.strategy
+            existing.team = f"{order.question} [{order.outcome}]"
+            existing.question = order.question
+            existing.entry_price = order.price
+            existing.entry_price_source = "estimate"
+            existing.entry_fee_basis = None
+            existing.exit_price_source = None
+            existing.shares = matched_size
+            existing.status = "OPEN"
+            existing.stop_loss_enabled = order.stop_loss_enabled
+            existing.take_profit_enabled = order.take_profit_enabled
+            existing.trailing_stop = order.trailing_stop
+            existing.trailing_high_water = None
+            existing.stop_loss = order.stop_loss if order.stop_loss is not None else 0.20
+            existing.take_profit = order.take_profit if order.take_profit is not None else 0.50
+            existing.opened_at = datetime.now(timezone.utc)
+            existing.exit_request_id = None
+            existing.closed_at = None
+            existing.closed_reason = None
+            existing.exit_price = None
+    else:
+        position = await session.get(PositionRow, order.position_id) if order.position_id else None
+        if position is not None and position.status == "OPEN":
+            previous_shares = position.shares
+            position.shares = max(0, position.shares - matched_size)
+            if position.entry_fee_basis is not None and previous_shares > 0:
+                position.entry_fee_basis *= position.shares / previous_shares
+            if position.shares <= 0.0000005:
                 position.status = "CLOSED_LIMIT"
                 position.closed_at = datetime.now(timezone.utc)
                 position.closed_reason = "Limit exit filled"
                 position.exit_price = order.price
+                position.exit_price_source = "estimate"
 
-        session.add(
-            RunLog(
-                strategy_key=order.strategy,
-                action="limit_order_filled",
-                payload_json={"clob_order_id": order.clob_order_id, "purpose": order.purpose},
-                result_json={"matched_size": matched_size, "price": order.price},
-                live=True,
-            )
+    session.add(
+        RunLog(
+            strategy_key=order.strategy,
+            action="limit_order_filled" if filled else "limit_order_partial_fill",
+            payload_json={"clob_order_id": order.clob_order_id, "purpose": order.purpose},
+            result_json={"matched_size": matched_size, "price": order.price},
+            live=True,
         )
-        await session.commit()
+    )
+    await session.commit()

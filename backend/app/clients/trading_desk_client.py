@@ -7,6 +7,8 @@ from typing import Any, Iterable
 
 import httpx
 
+from app.safety import assert_live_enabled
+
 
 class TradingDeskError(Exception):
     """Raised for any non-2xx response. Carries the status code and parsed body."""
@@ -69,9 +71,21 @@ class TradingDeskClient:
 
         params = {k: v for k, v in (params or {}).items() if v is not None}
 
-        resp = await self._client.request(
-            method, path, params=params or None, json=json, headers=headers
-        )
+        for attempt in range(3 if method == "GET" else 1):
+            try:
+                resp = await self._client.request(method, path, params=params or None, json=json, headers=headers)
+            except httpx.TransportError:
+                if method != "GET" or attempt == 2:
+                    raise
+                await asyncio.sleep(0.5 * (2 ** attempt))
+                continue
+            if method != "GET" or resp.status_code not in {429, 502, 503, 504} or attempt == 2:
+                break
+            try:
+                delay = min(10, max(0.5, float(resp.headers.get("retry-after", 0.5 * (2 ** attempt)))))
+            except ValueError:
+                delay = 0.5 * (2 ** attempt)
+            await asyncio.sleep(delay)
         try:
             data = resp.json()
         except ValueError:
@@ -183,7 +197,13 @@ class TradingDeskClient:
         order_type: str = "GTC",
         client_order_id: str | None = None,
         expiration: int | None = None,
+        condition_id: str | None = None,
     ) -> dict:
+        assert_live_enabled()
+        from app.services.order_rules import validate_order
+        from app.services.advanced_order_rules import validate_duration
+        validate_duration(order_type, expiration)
+        await validate_order(self, token_id, condition_id, price, size)
         body: dict[str, Any] = {
             "token_id": token_id,
             "side": side,
@@ -208,6 +228,7 @@ class TradingDeskClient:
         return await self._request("GET", f"/v1/orders/{clob_order_id}")
 
     async def cancel_order(self, clob_order_id: str) -> dict:
+        assert_live_enabled()
         return await self._request("DELETE", f"/v1/orders/{clob_order_id}")
 
     # ---- Market order — real funds, fills immediately ---------------------
@@ -220,6 +241,7 @@ class TradingDeskClient:
         order_type: str = "FOK",
         client_order_id: str | None = None,
     ) -> dict:
+        assert_live_enabled()
         body: dict[str, Any] = {
             "token_id": token_id,
             "side": side,
@@ -233,14 +255,17 @@ class TradingDeskClient:
     # ---- Bulk cancels -------------------------------------------------------
 
     async def cancel_batch(self, order_ids: Iterable[str]) -> dict:
+        assert_live_enabled()
         return await self._request(
             "POST", "/v1/orders/cancel-batch", json={"order_ids": list(order_ids)}
         )
 
     async def cancel_all(self) -> dict:
+        assert_live_enabled()
         return await self._request("POST", "/v1/orders/cancel-all")
 
     async def cancel_market(self, market: str, asset_id: str | None = None) -> dict:
+        assert_live_enabled()
         body: dict[str, Any] = {"market": market}
         if asset_id is not None:
             body["asset_id"] = asset_id

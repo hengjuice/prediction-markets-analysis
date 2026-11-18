@@ -12,6 +12,7 @@ from app.db.models import StrategyConfig
 from app.deps import get_db_session, get_monitor_manager, get_trading_desk_client
 from app.monitor.manager import MonitorManager
 from app.safety import assert_live_confirmed
+from app.services.submission_intents import execute_submission
 from app.schemas.strategy import ManagedEnterRequest, ScannerRunRequest, StrategyConfigUpdate
 from app.services.managed_positions import enter_positions
 from app.services.sports_scanner import BotConfig, SportsBettingBot
@@ -99,8 +100,7 @@ async def managed_team_bets_scan(
     return [asdict(position) for position in candidates]
 
 
-@router.post("/managed_team_bets/enter")
-async def managed_team_bets_enter(
+async def _managed_team_bets_enter(
     body: ManagedEnterRequest,
     session: AsyncSession = Depends(get_db_session),
     client: TradingDeskClient = Depends(get_trading_desk_client),
@@ -130,8 +130,7 @@ async def managed_team_bets_enter(
     return {"entered": [asdict(position) for position in entered]}
 
 
-@router.post("/sports_scanner/run")
-async def sports_scanner_run(
+async def _sports_scanner_run(
     body: ScannerRunRequest,
     session: AsyncSession = Depends(get_db_session),
     client: TradingDeskClient = Depends(get_trading_desk_client),
@@ -166,3 +165,29 @@ async def sports_scanner_run(
     )
     await session.commit()
     return result
+
+
+@router.post("/managed_team_bets/enter")
+async def managed_team_bets_enter(
+    body: ManagedEnterRequest,
+    session: AsyncSession = Depends(get_db_session),
+    client: TradingDeskClient = Depends(get_trading_desk_client),
+) -> dict:
+    assert_live_confirmed(body.confirm)
+    return await execute_submission(session, client, body.request_id, "strategy:managed_team_bets",
+        body.model_dump(mode="json", exclude={"request_id", "confirm"}),
+        lambda guarded: _managed_team_bets_enter(body, session, guarded), allow_multiple=True)
+
+
+@router.post("/sports_scanner/run")
+async def sports_scanner_run(
+    body: ScannerRunRequest,
+    session: AsyncSession = Depends(get_db_session),
+    client: TradingDeskClient = Depends(get_trading_desk_client),
+) -> dict:
+    if not body.live:
+        return await _sports_scanner_run(body, session, client)
+    assert_live_confirmed(body.confirm)
+    return await execute_submission(session, client, body.request_id, "strategy:sports_scanner",
+        body.model_dump(mode="json", exclude={"request_id", "confirm"}),
+        lambda guarded: _sports_scanner_run(body, session, guarded), allow_multiple=True)
