@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import httpx
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,13 +9,18 @@ from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
 from app.db.models import PendingOrder
 from app.deps import get_db_session, get_trading_desk_client
 from app.safety import assert_live_confirmed
-from app.schemas.pending_order import EditPendingOrderRequest, TrackPendingOrderRequest, CancelSelectedRequest, CancelMarketRequest
-from app.services.bulk_cancellation import cancel_selected_orders, cancel_market_orders
-from app.services.order_reconciliation import track_order
-from app.services.order_lock import order_state_lock
-from app.services.submission_intents import execute_submission
+from app.schemas.pending_order import (
+    CancelMarketRequest,
+    CancelSelectedRequest,
+    EditPendingOrderRequest,
+    TrackPendingOrderRequest,
+)
+from app.services.bulk_cancellation import cancel_market_orders, cancel_selected_orders
 from app.services.market_metadata import fetch_price_and_metadata
+from app.services.order_lock import order_state_lock
+from app.services.order_reconciliation import track_order
 from app.services.pending_orders import cancel_pending_order, edit_pending_order
+from app.services.submission_intents import execute_submission
 
 router = APIRouter(prefix="/api/pending-orders", tags=["pending-orders"])
 
@@ -39,7 +43,9 @@ def _serialize(order: PendingOrder, current_price: float | None = None, metadata
         "question": order.question,
         "outcome": order.outcome,
         "position_id": order.position_id,
-        "trailing_stop": order.trailing_stop, "time_in_force": order.time_in_force, "expiration": order.expiration,
+        "trailing_stop": order.trailing_stop,
+        "time_in_force": order.time_in_force,
+        "expiration": order.expiration,
         "updated_at": order.updated_at.isoformat() if order.updated_at else None,
         "stop_loss_enabled": order.stop_loss_enabled,
         "take_profit_enabled": order.take_profit_enabled,
@@ -95,7 +101,9 @@ async def cancel_market_endpoint(
     try:
         return await cancel_market_orders(client, session, body.market, body.asset_id, body.confirm)
     except (TradingDeskError, ValueError, httpx.HTTPError, TimeoutError) as error:
-        raise HTTPException(502, "Unable to verify exchange orders in the requested market; no bulk cancellation was submitted") from error
+        raise HTTPException(
+            502, "Unable to verify exchange orders in the requested market; no bulk cancellation was submitted"
+        ) from error
 
 
 @router.post("/{order_id}/cancel")
@@ -160,12 +168,19 @@ async def _edit_order_endpoint(
         raise HTTPException(status_code=404, detail="pending order not found")
     try:
         replacement = await edit_pending_order(
-            client, session, order,
-            price=body.price, size=body.size,
-            stop_loss=body.stop_loss, take_profit=body.take_profit,
-            stop_loss_enabled=body.stop_loss_enabled, take_profit_enabled=body.take_profit_enabled,
-            trailing_stop=body.trailing_stop, update_trailing="trailing_stop" in body.model_fields_set,
-            time_in_force=body.time_in_force, expiration=body.expiration,
+            client,
+            session,
+            order,
+            price=body.price,
+            size=body.size,
+            stop_loss=body.stop_loss,
+            take_profit=body.take_profit,
+            stop_loss_enabled=body.stop_loss_enabled,
+            take_profit_enabled=body.take_profit_enabled,
+            trailing_stop=body.trailing_stop,
+            update_trailing="trailing_stop" in body.model_fields_set,
+            time_in_force=body.time_in_force,
+            expiration=body.expiration,
         )
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -184,6 +199,11 @@ async def edit_order_endpoint(
     if body.price is None and body.size is None and body.time_in_force is None and body.expiration is None:
         return await _edit_order_endpoint(order_id, body, session, client)
     assert_live_confirmed(body.confirm)
-    return await execute_submission(session, client, body.request_id, f"edit:{order_id}",
+    return await execute_submission(
+        session,
+        client,
+        body.request_id,
+        f"edit:{order_id}",
         body.model_dump(mode="json", exclude={"request_id", "confirm"}),
-        lambda guarded: _edit_order_endpoint(order_id, body, session, guarded))
+        lambda guarded: _edit_order_endpoint(order_id, body, session, guarded),
+    )

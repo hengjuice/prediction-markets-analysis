@@ -6,9 +6,10 @@ nearest snapshot at or before "latest snapshot - window". When a full window
 is not recorded yet, return the change since the first valid snapshot and
 mark it as partial so the UI can describe the shorter period accurately.
 """
+
 from __future__ import annotations
 
-from datetime import timedelta, timezone
+from datetime import UTC, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,9 +33,7 @@ def _delta(latest: PortfolioSnapshot, baseline: PortfolioSnapshot | None) -> dic
 
 
 async def portfolio_summary(session: AsyncSession) -> dict:
-    latest = await session.scalar(
-        select(PortfolioSnapshot).order_by(PortfolioSnapshot.created_at.desc()).limit(1)
-    )
+    latest = await session.scalar(select(PortfolioSnapshot).order_by(PortfolioSnapshot.created_at.desc()).limit(1))
     if latest is None:
         return {
             "cash_balance": None,
@@ -47,13 +46,14 @@ async def portfolio_summary(session: AsyncSession) -> dict:
     earliest = await session.scalar(
         select(PortfolioSnapshot)
         .where(PortfolioSnapshot.total_value.is_not(None))
-        .order_by(PortfolioSnapshot.created_at.asc()).limit(1)
+        .order_by(PortfolioSnapshot.created_at.asc())
+        .limit(1)
     )
     # Anchor the windows to the displayed valuation, including when the
     # monitor has stopped. SQLite returns timestamps without timezone info.
     as_of = latest.created_at
     if as_of.tzinfo is None:
-        as_of = as_of.replace(tzinfo=timezone.utc)
+        as_of = as_of.replace(tzinfo=UTC)
     lookbacks: dict[str, dict] = {}
     for label, delta in LOOKBACKS.items():
         cutoff = as_of - delta
@@ -70,7 +70,7 @@ async def portfolio_summary(session: AsyncSession) -> dict:
         baseline = baseline if baseline is not None else earliest
         baseline_time = baseline.created_at if baseline else None
         if baseline_time is not None and baseline_time.tzinfo is None:
-            baseline_time = baseline_time.replace(tzinfo=timezone.utc)
+            baseline_time = baseline_time.replace(tzinfo=UTC)
         lookbacks[label] = {
             **_delta(latest, baseline),
             "partial": partial,

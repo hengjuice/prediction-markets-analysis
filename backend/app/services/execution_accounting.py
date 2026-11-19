@@ -1,12 +1,11 @@
 """Rebuild average-cost inventory and realized results from confirmed fills."""
-import hashlib
+
 from collections import defaultdict
-from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
 
-from app.db.models import PendingOrder, Position, OrderSubmission, ExecutionMarketMetadata
+from app.db.models import ExecutionMarketMetadata, OrderSubmission, PendingOrder, Position
 from app.services.fill_ledger import account_key, cached_fills, history_status, utc
 from app.services.order_lock import order_state_lock
 
@@ -28,11 +27,26 @@ def inventory_cycles(fills):
         current = None
         for fill in sorted(token_fills, key=lambda f: (utc(f.matched_at), 0 if f.side == "BUY" else 1, f.fill_key)):
             if current is None:
-                current = dict(token_id=token, condition_id=fill.condition_id, fills=[], quantity=ZERO,
-                    cost=ZERO, entry_fees=ZERO, buy_size=ZERO, buy_value=ZERO, sell_size=ZERO,
-                    sell_value=ZERO, gross_realized=ZERO, net_realized=ZERO, fees=ZERO,
-                    fees_complete=True, basis_complete=True, time_ambiguous=False,
-                    opened_at=fill.matched_at, closed_at=None)
+                current = dict(
+                    token_id=token,
+                    condition_id=fill.condition_id,
+                    fills=[],
+                    quantity=ZERO,
+                    cost=ZERO,
+                    entry_fees=ZERO,
+                    buy_size=ZERO,
+                    buy_value=ZERO,
+                    sell_size=ZERO,
+                    sell_value=ZERO,
+                    gross_realized=ZERO,
+                    net_realized=ZERO,
+                    fees=ZERO,
+                    fees_complete=True,
+                    basis_complete=True,
+                    time_ambiguous=False,
+                    opened_at=fill.matched_at,
+                    closed_at=None,
+                )
             c = current
             c["fills"].append(fill)
             c["condition_id"] = c["condition_id"] or fill.condition_id
@@ -81,11 +95,18 @@ def inventory_cycles(fills):
 def submission_orders(submissions):
     mapping = {}
     for row in submissions:
-        placements = [request for request in row.exchange_requests_json or []
-                      if request.get("method") == "POST" and request.get("path") in {"/v1/orders", "/v1/orders/market"}]
+        placements = [
+            request
+            for request in row.exchange_requests_json or []
+            if request.get("method") == "POST" and request.get("path") in {"/v1/orders", "/v1/orders/market"}
+        ]
         for index, request in enumerate(placements):
             response = request.get("response") or {}
-            order_id = (response.get("clob_order_id") or response.get("order_id") or response.get("orderID")) if isinstance(response, dict) else None
+            order_id = (
+                (response.get("clob_order_id") or response.get("order_id") or response.get("orderID"))
+                if isinstance(response, dict)
+                else None
+            )
             if not order_id and index == len(placements) - 1:
                 order_id = row.exchange_order_id
             if order_id:
@@ -95,6 +116,7 @@ def submission_orders(submissions):
 
 async def apply_confirmed_accounting(client, session):
     from app.services.pending_orders import apply_order_fill
+
     async with order_state_lock:
         fills = await cached_fills(client, session)
         by_order = defaultdict(list)
@@ -109,14 +131,22 @@ async def apply_confirmed_accounting(client, session):
             value = sum((Decimal(fill.size) * Decimal(fill.price) for fill in known), ZERO)
             order.confirmed_size = float(size)
             order.average_fill_price = float(value / size)
-            order.confirmed_fees = float(sum((Decimal(fill.fee) for fill in known), ZERO)) if all(fill.fee is not None for fill in known) else None
+            order.confirmed_fees = (
+                float(sum((Decimal(fill.fee) for fill in known), ZERO))
+                if all(fill.fee is not None for fill in known)
+                else None
+            )
             if order.status == "OPEN" and size > Decimal(str(order.filled_size or 0)) + EPS:
                 # Reuse the cumulative matched-size checkpoint for active
                 # orders only. Initial historical backfills must never replay
                 # terminal orders into a newer or already-closed position.
-                await apply_order_fill(session, order,
+                await apply_order_fill(
+                    session,
+                    order,
                     order.status == "FILLED" or size >= Decimal(str(order.size)) - EPS,
-                    order.status == "CANCELLED", float(size))
+                    order.status == "CANCELLED",
+                    float(size),
+                )
         await session.commit()
         status = await history_status(client, session)
         if not status["history_complete"]:
@@ -124,16 +154,32 @@ async def apply_confirmed_accounting(client, session):
         submissions = (await session.scalars(select(OrderSubmission))).all()
         linked = submission_orders(submissions)
         approved_buys = {order.clob_order_id for order in orders if order.purpose == "open"}
-        approved_buys.update(order_id for order_id, info in linked.items()
-            if str(info["request"].get("body", {}).get("side", "")).lower() == "buy")
+        approved_buys.update(
+            order_id
+            for order_id, info in linked.items()
+            if str(info["request"].get("body", {}).get("side", "")).lower() == "buy"
+        )
         latest = {}
+        cycles_by_token = defaultdict(list)
         for cycle in inventory_cycles(fills):
+            cycles_by_token[cycle["token_id"]].append(cycle)
             previous = latest.get(cycle["token_id"])
             if previous is None or utc(cycle["opened_at"]) >= utc(previous["opened_at"]):
                 latest[cycle["token_id"]] = cycle
         positions = (await session.scalars(select(Position))).all()
         for row in positions:
             cycle = latest.get(row.token_id)
+            if row.status != "OPEN" and row.closed_at:
+                # Match a closed position to the cycle that closed when it did,
+                # so a later unrelated cycle on the same token doesn't leave
+                # its estimated exit price uncorrected.
+                closing = [
+                    c
+                    for c in cycles_by_token.get(row.token_id, [])
+                    if c["closed_at"] and abs((utc(row.closed_at) - utc(c["closed_at"])).total_seconds()) <= 300
+                ]
+                if closing:
+                    cycle = min(closing, key=lambda c: abs((utc(row.closed_at) - utc(c["closed_at"])).total_seconds()))
             if cycle is None or not cycle["basis_complete"] or cycle["time_ambiguous"]:
                 continue
             buys = [fill for fill in cycle["fills"] if fill.side == "BUY"]
@@ -158,8 +204,12 @@ async def context(client, session):
     pending = (await session.scalars(select(PendingOrder))).all()
     positions = (await session.scalars(select(Position))).all()
     submissions = (await session.scalars(select(OrderSubmission))).all()
-    metadata = {row.condition_id: row.data_json for row in (await session.scalars(
-        select(ExecutionMarketMetadata).where(ExecutionMarketMetadata.account_key == key))).all()}
+    metadata = {
+        row.condition_id: row.data_json
+        for row in (
+            await session.scalars(select(ExecutionMarketMetadata).where(ExecutionMarketMetadata.account_key == key))
+        ).all()
+    }
     labels = {row.token_id: row.question for row in positions}
     labels.update({row.token_id: row.question for row in pending})
     return pending, positions, submission_orders(submissions), metadata, labels
@@ -198,18 +248,40 @@ async def execution_report(client, session, limit=50, offset=0):
                 reference = None
         except (InvalidOperation, ValueError, TypeError):
             reference = None
-        slippage = ((avg - reference) if items[0].side == "BUY" else (reference - avg)) / reference if reference else None
+        slippage = (
+            ((avg - reference) if items[0].side == "BUY" else (reference - avg)) / reference if reference else None
+        )
         first, last = min(items, key=lambda f: utc(f.matched_at)), max(items, key=lambda f: utc(f.matched_at))
-        orders.append(dict(order_id=order_id, token_id=first.token_id, side=first.side.lower(),
-            market=market_label(first.token_id, first.condition_id, metadata, labels), outcome=first.outcome,
-            shares=float(size), average_price=float(avg), notional=float(value), fees=float(fee) if fee is not None else None,
-            net_cash=float(-value - fee if first.side == "BUY" else value - fee) if fee is not None else None,
-            fill_count=len(items), first_fill_at=utc(first.matched_at).isoformat(), last_fill_at=utc(last.matched_at).isoformat(),
-            reference_price=float(reference) if reference is not None else None, reference_type=reference_type,
-            quote_amount=quote.get("amount"), slippage_pct=float(slippage) if slippage is not None else None))
+        orders.append(
+            dict(
+                order_id=order_id,
+                token_id=first.token_id,
+                side=first.side.lower(),
+                market=market_label(first.token_id, first.condition_id, metadata, labels),
+                outcome=first.outcome,
+                shares=float(size),
+                average_price=float(avg),
+                notional=float(value),
+                fees=float(fee) if fee is not None else None,
+                net_cash=float(-value - fee if first.side == "BUY" else value - fee) if fee is not None else None,
+                fill_count=len(items),
+                first_fill_at=utc(first.matched_at).isoformat(),
+                last_fill_at=utc(last.matched_at).isoformat(),
+                reference_price=float(reference) if reference is not None else None,
+                reference_type=reference_type,
+                quote_amount=quote.get("amount"),
+                slippage_pct=float(slippage) if slippage is not None else None,
+            )
+        )
     orders.sort(key=lambda row: (row["last_fill_at"], row["order_id"]), reverse=True)
-    return {"orders": orders[offset:offset + limit], "total_orders": len(orders), "total_fills": len(fills),
-            "limit": limit, "offset": offset, "sync": await history_status(client, session)}
+    return {
+        "orders": orders[offset : offset + limit],
+        "total_orders": len(orders),
+        "total_fills": len(fills),
+        "limit": limit,
+        "offset": offset,
+        "sync": await history_status(client, session),
+    }
 
 
 async def closed_execution_rows(client, session):
@@ -217,7 +289,10 @@ async def closed_execution_rows(client, session):
     _, positions, _, metadata, labels = await context(client, session)
     coverage = await history_status(client, session)
     cycles = inventory_cycles(fills)
-    latest = {token: max((c for c in cycles if c["token_id"] == token), key=lambda c: utc(c["opened_at"])) for token in {c["token_id"] for c in cycles}}
+    latest = {
+        token: max((c for c in cycles if c["token_id"] == token), key=lambda c: utc(c["opened_at"]))
+        for token in {c["token_id"] for c in cycles}
+    }
     by_token = {row.token_id: row for row in positions}
     rows = []
     for c in cycles:
@@ -236,24 +311,42 @@ async def closed_execution_rows(client, session):
             settlement = c["quantity"] if won else ZERO
             close_type, result = "Resolved", "WON" if won else "LOST"
         row = by_token.get(c["token_id"])
-        if not holding and c is latest[c["token_id"]] and row and row.status != "OPEN" and row.closed_at and abs((utc(row.closed_at) - utc(c["closed_at"])).total_seconds()) <= 300:
+        if (
+            not holding
+            and c is latest[c["token_id"]]
+            and row
+            and row.status != "OPEN"
+            and row.closed_at
+            and abs((utc(row.closed_at) - utc(c["closed_at"])).total_seconds()) <= 300
+        ):
             close_type = row.closed_reason or close_type
         gross = c["sell_value"] + settlement - c["buy_value"]
         basis_complete = bool(c["basis_complete"] and coverage["history_complete"])
         net = gross - c["fees"] if basis_complete and c["fees_complete"] else None
-        exit_price = (settlement / c["quantity"] if holding else c["sell_value"] / c["sell_size"]) if (c["quantity"] if holding else c["sell_size"]) else None
+        exit_price = (
+            (settlement / c["quantity"] if holding else c["sell_value"] / c["sell_size"])
+            if (c["quantity"] if holding else c["sell_size"])
+            else None
+        )
         closed = c["closed_at"] or (row.closed_at if row and row.status != "OPEN" else None)
-        rows.append(dict(market=market_label(c["token_id"], c["condition_id"], metadata, labels),
-            outcome=c["fills"][0].outcome or "Unknown", shares=float(c["buy_size"]),
-            entry=float(c["buy_value"] / c["buy_size"]) if c["buy_size"] else 0,
-            exit=float(exit_price) if exit_price is not None else None, close_type=close_type, result=result,
-            pnl=float(net) if net is not None else None,
-            gross_pnl=float(gross) if basis_complete else None,
-            fees=float(c["fees"]) if c["fees_complete"] else None,
-            pnl_pct=float(net / c["buy_value"]) if net is not None and c["buy_value"] else None,
-            closed_at=utc(closed).isoformat() if closed else None,
-            basis_complete=basis_complete, time_order_ambiguous=c["time_ambiguous"],
-            settlement_value=float(settlement) if holding else None,
-            price_source="confirmed_fills" if not holding else "confirmed_fills_and_resolution"))
+        rows.append(
+            dict(
+                market=market_label(c["token_id"], c["condition_id"], metadata, labels),
+                outcome=c["fills"][0].outcome or "Unknown",
+                shares=float(c["buy_size"]),
+                entry=float(c["buy_value"] / c["buy_size"]) if c["buy_size"] else 0,
+                exit=float(exit_price) if exit_price is not None else None,
+                close_type=close_type,
+                result=result,
+                pnl=float(net) if net is not None else None,
+                gross_pnl=float(gross) if basis_complete else None,
+                fees=float(c["fees"]) if c["fees_complete"] else None,
+                pnl_pct=float(net / c["buy_value"]) if net is not None and c["buy_value"] else None,
+                closed_at=utc(closed).isoformat() if closed else None,
+                basis_complete=basis_complete,
+                time_order_ambiguous=c["time_ambiguous"],
+                settlement_value=float(settlement) if holding else None,
+                price_source="confirmed_fills" if not holding else "confirmed_fills_and_resolution",
+            )
+        )
     return rows
-

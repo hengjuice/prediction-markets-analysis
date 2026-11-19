@@ -29,139 +29,15 @@ import TradingDeskConnection from "../components/TradingDeskConnection";
 import SubmissionStatusPanel from "../components/SubmissionStatusPanel";
 import ExecutionHistory from "../components/ExecutionHistory";
 import TradingTools from "../components/TradingTools";
+import StrategyConfigEditor from "../components/StrategyConfigEditor";
+import RunHistory from "../components/RunHistory";
+import { AccountCard, PortfolioCard } from "../components/AccountSummary";
+import { WORKSPACES, currentWorkspace, type Workspace } from "./workspaces";
 import "./Dashboard.css";
 import "./Workspace.css";
 
 const POLL_INTERVAL_MS = 30_000;
 
-function StrategyConfigEditor({
-  entry,
-  onSave,
-}: {
-  entry: StrategyConfigEntry;
-  onSave: (config: Record<string, number | string>) => Promise<void>;
-}) {
-  const [values, setValues] = useState<Record<string, string>>(
-    Object.fromEntries(Object.entries(entry.config).map(([k, v]) => [k, String(v)]))
-  );
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValues(Object.fromEntries(Object.entries(entry.config).map(([k, v]) => [k, String(v)])));
-  }, [entry.config]);
-
-  async function handleSave() {
-    setSaving(true);
-    setError(null);
-    try {
-      const parsed = Object.fromEntries(
-        Object.entries(values).map(([k, v]) => [k, Number.isNaN(Number(v)) ? v : Number(v)])
-      );
-      await onSave(parsed);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="strategy-card">
-      <div className="strategy-card-title">{entry.strategy_key === "sports_scanner" ? "Sports scanner" : "Managed team positions"}</div>
-      <div className="field-grid">
-        {Object.entries(values).map(([key, value]) => (
-          <label key={key}>
-            {({ keyword: "Search term", max_bet: "Maximum bet ($)", bankroll_fraction: "Bankroll fraction", min_edge: "Minimum edge", kelly_fraction: "Kelly fraction", stake: "Entry amount ($)", max_total: "Maximum total allocation ($)", stop_loss: "Stop-loss fraction", take_profit: "Take-profit fraction", poll_seconds: "Refresh interval (seconds)" } as Record<string, string>)[key] ?? key}
-            <input value={value} onChange={(e) => setValues((prev) => ({ ...prev, [key]: e.target.value }))} />
-          </label>
-        ))}
-      </div>
-      <div className="strategy-card-footer">
-        <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
-          {saving ? "Saving…" : "Save"}
-        </button>
-        {error && <span className="inline-error">{error}</span>}
-      </div>
-    </div>
-  );
-}
-
-const LOOKBACK_LABELS: Record<string, string> = { "1h": "1H", "24h": "24H", "7d": "7D", "30d": "30D", all: "All" };
-
-function PortfolioCard({ portfolio }: { portfolio: Portfolio | null }) {
-  if (portfolio === null) {
-    return (
-      <div className="account-row">
-        <div className="stat">
-          <span className="stat-label">Total Value</span>
-          <span className="stat-value skeleton" style={{ width: "6rem" }} />
-        </div>
-        <div className="stat">
-          <span className="stat-label">Cash</span>
-          <span className="stat-value skeleton" style={{ width: "5rem" }} />
-        </div>
-        <div className="stat">
-          <span className="stat-label">Positions Value</span>
-          <span className="stat-value skeleton" style={{ width: "5rem" }} />
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div>
-      <div className="account-row" style={{ marginBottom: "0.75rem" }}>
-        <div className="stat">
-          <span className="stat-label">Total Value</span>
-          <span className="stat-value">{portfolio.total_value !== null ? `$${portfolio.total_value.toFixed(4)}` : "--"}</span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">Cash</span>
-          <span className="stat-value">{portfolio.cash_balance !== null ? `$${portfolio.cash_balance.toFixed(4)}` : "--"}</span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">Positions Value</span>
-          <span className="stat-value">${portfolio.positions_value.toFixed(4)}</span>
-        </div>
-      </div>
-      <div className="lookback-row">
-        {Object.entries(LOOKBACK_LABELS).map(([key, label]) => {
-          const delta = portfolio.lookbacks[key as keyof Portfolio["lookbacks"]];
-          return (
-            <div className="lookback-chip" key={key} title={delta?.partial && delta.baseline_as_of
-              ? `Full ${label} history is not available yet. Change since ${new Date(delta.baseline_as_of).toLocaleString()}.`
-              : undefined}>
-              <span className="lookback-label">{label}</span>
-              {delta?.available ? (
-                <span className={delta.absolute! >= 0 ? "pos" : "neg"}>
-                  {delta.absolute! >= 0 ? "+" : ""}
-                  {delta.absolute!.toFixed(2)}
-                  {delta.pct !== null && ` (${delta.pct >= 0 ? "+" : ""}${(delta.pct * 100).toFixed(2)}%)`}
-                </span>
-              ) : (
-                <span className="muted">Insufficient data</span>
-              )}
-              {delta?.available && delta.partial && <span className="muted">Since tracking began</span>}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-const WORKSPACES = [
-  { id: "overview", label: "Overview", icon: "◫", title: "Your portfolio", description: "Balances, active positions, and orders in one place." },
-  { id: "markets", label: "Markets", icon: "⌕", title: "Find your next market", description: "Explore outcomes, compare prices, and open an order ticket." },
-  { id: "activity", label: "Activity", icon: "≋", title: "Trading activity", description: "Review completed positions, confirmed fills, and account performance." },
-  { id: "watchlist", label: "Watchlist", icon: "☆", title: "Watchlist & alerts", description: "Follow the outcomes you care about and set price or liquidity alerts." },
-  { id: "settings", label: "Settings", icon: "⚙", title: "Controls & settings", description: "Manage trading limits, strategy settings, and system health." },
-] as const;
-type Workspace = typeof WORKSPACES[number]["id"];
-function currentWorkspace(): Workspace {
-  const id = window.location.hash.slice(1);
-  return WORKSPACES.find(item => item.id === id)?.id ?? "overview";
-}
 
 export default function Dashboard() {
   const [workspace, setWorkspace] = useState<Workspace>(currentWorkspace);
@@ -504,36 +380,7 @@ export default function Dashboard() {
         {error && <div className="banner error">Failed to reach backend: {error}</div>}
         <SubmissionStatusPanel compact={workspace !== "activity" || activityView !== "submissions"} onResolved={onSubmissionsResolved} />
         <section hidden={workspace !== "overview"} aria-label="Portfolio overview" className="workspace-section">
-          <div className="overview-summary"><div className="card">
-        <div className="card-title">Account</div>
-        {account === null ? (
-          <div className="account-row">
-            <div className="stat">
-              <span className="stat-label">Balance</span>
-              <span className="stat-value skeleton" style={{ width: "5rem" }} />
-            </div>
-            <div className="stat">
-              <span className="stat-label">Allowances</span>
-              <span className="stat-value skeleton" style={{ width: "3rem" }} />
-            </div>
-          </div>
-        ) : account.available ? (
-          <div className="account-row">
-            <div className="stat">
-              <span className="stat-label">Balance</span>
-              <span className="stat-value">${account.balance?.toFixed(4)}</span>
-            </div>
-            <div className="stat">
-              <span className="stat-label">Allowances</span>
-              <span className="stat-value">
-                {account.allowances_enabled}/{account.allowances_total}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <p className="inline-error">Balance unavailable</p>
-        )}
-      </div> <div className="card">
+          <div className="overview-summary"><AccountCard account={account} /><div className="card">
         <div className="card-title">Portfolio</div>
         <PortfolioCard portfolio={portfolio} />
       </div></div>
@@ -606,42 +453,13 @@ export default function Dashboard() {
           <p className="muted">Loading…</p>
         ) : (
           strategies.map((strategy) => (
-            <StrategyConfigEditor key={strategy.strategy_key} entry={strategy} onSave={(config) => handleSaveStrategyConfig(strategy.strategy_key, config)} />
+            <StrategyConfigEditor key={`${strategy.strategy_key}:${strategy.updated_at}`} entry={strategy} onSave={(config) => handleSaveStrategyConfig(strategy.strategy_key, config)} />
           ))
         )}
       </div></details>
           <details className="card"><summary className="card-title">Run history</summary><div className="card">
         <div className="card-title">Run History</div>
-        {runs === null ? (
-          <p className="muted">Loading…</p>
-        ) : runs.length === 0 ? (
-          <p className="muted">No runs logged yet.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>When</th>
-                  <th>Strategy</th>
-                  <th>Action</th>
-                  <th>Live</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => (
-                  <tr key={run.id}>
-                    <td>{new Date(run.created_at).toLocaleString()}</td>
-                    <td>{run.strategy_key}</td>
-                    <td>{run.action}</td>
-                    <td>
-                      <span className={`badge ${run.live ? "stop" : "neutral"}`}>{run.live ? "live" : "dry-run"}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <RunHistory runs={runs} />
       </div></details>
         </section>
       {exitTarget && (

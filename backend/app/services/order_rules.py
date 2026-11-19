@@ -1,4 +1,5 @@
 """Read exchange rules and validate before any limit order is submitted."""
+
 from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
@@ -22,6 +23,7 @@ async def get_order_rules(client, token_id: str, condition_id: str | None = None
     # Do not guess a tick when metadata is unavailable: no order should be
     # placed (or cancelled for replacement) without validated trading rules.
     from app.clients.trading_desk_client import TradingDeskError
+
     info = {}
     if condition_id:
         try:
@@ -34,8 +36,11 @@ async def get_order_rules(client, token_id: str, condition_id: str | None = None
     minimum = _first(info, "minimum_order_size", "min_order_size")
     if tick is None:
         response = await client.tick_size(token_id)
-        tick = (_first(response, "minimum_tick_size", "tick_size", "min_tick_size")
-                if isinstance(response, dict) else response)
+        tick = (
+            _first(response, "minimum_tick_size", "tick_size", "min_tick_size")
+            if isinstance(response, dict)
+            else response
+        )
     try:
         tick = decimal_value(tick)
         minimum = decimal_value(minimum) if minimum is not None else None
@@ -53,7 +58,9 @@ def validate_limit_order(price, size, rules: dict) -> None:
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     if not 0 < price < 1 or price % tick != 0 or price % Decimal("0.0001") != 0:
-        raise HTTPException(422, f"Limit price must be between 0 and 1, a multiple of {tick}, and at most 4 decimal places")
+        raise HTTPException(
+            422, f"Limit price must be between 0 and 1, a multiple of {tick}, and at most 4 decimal places"
+        )
     if size <= 0 or size % Decimal("0.000001") != 0:
         raise HTTPException(422, "Order size must be positive with at most 6 decimal places")
     minimum = rules.get("min_order_size")

@@ -2,9 +2,10 @@
 
 Ported from the repo root's ``tomorrows_team_bets.py``.
 """
+
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from app.services import market_parsing
@@ -20,7 +21,7 @@ TEAM_QUESTION_NAMES = {
 
 
 def tomorrow_utc() -> date:
-    return (datetime.now(timezone.utc) + timedelta(days=1)).date()
+    return (datetime.now(UTC) + timedelta(days=1)).date()
 
 
 def market_date(market: dict[str, Any]) -> date | None:

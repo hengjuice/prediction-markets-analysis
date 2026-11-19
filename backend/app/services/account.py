@@ -2,6 +2,7 @@
 
 Ported from ``managed_team_bets.py``'s ``account_summary``.
 """
+
 from __future__ import annotations
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError

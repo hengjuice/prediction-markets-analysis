@@ -12,34 +12,40 @@ Signal generation (which team/market/side to bet on) lives separately in
 ``team_signals.py`` — this module only acts on the ``Position`` candidates it
 returns, mirroring the find/act split ``sports_scanner.py`` already has.
 """
+
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
-from app.db.models import Position as PositionRow
-from app.services import market_parsing
-from app.services.labels import resolve_market_label
-from app.services.team_signals import Position
-from app.services.order_lock import serialized_order_update
 from app.db.base import session_factory
-from app.services.fill_ledger import cached_history, cached_fills, history_status
-from app.services.execution_accounting import inventory_cycles, closed_execution_rows, submission_orders
+from app.db.models import Position as PositionRow
 from app.monitor.resolution_sync import settlement_price
+from app.services import market_parsing
+from app.services.execution_accounting import closed_execution_rows, inventory_cycles, submission_orders
+from app.services.fill_ledger import cached_fills, cached_history, history_status
+from app.services.labels import resolve_market_label
+from app.services.order_lock import serialized_order_update
+from app.services.team_signals import Position
 
-__all__ = ["Position", "conditional_shares", "enter_positions", "manual_exit",
-           "recover_positions", "reconcile_positions", "resolved_market_rows",
-           "closed_trade_rows"]
+__all__ = [
+    "Position",
+    "conditional_shares",
+    "enter_positions",
+    "manual_exit",
+    "recover_positions",
+    "reconcile_positions",
+    "resolved_market_rows",
+    "closed_trade_rows",
+]
 
 
-async def conditional_shares(
-    client: TradingDeskClient, token_id: str, refresh: bool = False
-) -> float:
+async def conditional_shares(client: TradingDeskClient, token_id: str, refresh: bool = False) -> float:
     if refresh:
         await client.balance_sync(asset_type="conditional", token_id=token_id)
     for attempt in range(4):
@@ -53,18 +59,24 @@ async def conditional_shares(
 
 
 async def _upsert_position(
-    session: AsyncSession, position: Position, status: str = "OPEN", strategy: str = "managed_team_bets", protection: dict | None = None
+    session: AsyncSession,
+    position: Position,
+    status: str = "OPEN",
+    strategy: str = "managed_team_bets",
+    protection: dict | None = None,
 ) -> None:
     existing = await session.scalar(select(PositionRow).where(PositionRow.token_id == position.token_id))
     if existing:
         if existing.status != "OPEN":
             existing.exit_request_id = None
-            existing.opened_at = datetime.now(timezone.utc)
+            existing.opened_at = datetime.now(UTC)
         existing.team = position.team
         existing.question = position.question
         if existing.status == "OPEN":
             total = existing.shares + position.shares
-            existing.entry_price = (existing.entry_price * existing.shares + position.entry_price * position.shares) / total
+            existing.entry_price = (
+                existing.entry_price * existing.shares + position.entry_price * position.shares
+            ) / total
             existing.shares = total
         else:
             existing.entry_price = position.entry_price
@@ -84,16 +96,16 @@ async def _upsert_position(
             existing.close_by = position.close_by
     else:
         existing = PositionRow(
-                token_id=position.token_id,
-                condition_id=position.condition_id or None,
-                strategy=strategy,
-                team=position.team,
-                question=position.question,
-                entry_price=position.entry_price,
-                shares=position.shares,
-                status=status,
-                close_by=position.close_by,
-            )
+            token_id=position.token_id,
+            condition_id=position.condition_id or None,
+            strategy=strategy,
+            team=position.team,
+            question=position.question,
+            entry_price=position.entry_price,
+            shares=position.shares,
+            status=status,
+            close_by=position.close_by,
+        )
         session.add(existing)
     for name, value in (protection or {}).items():
         setattr(existing, name, value)
@@ -143,9 +155,13 @@ async def manual_exit(client: TradingDeskClient, session: AsyncSession, row: Pos
     """Sell an open position's full share count at market and mark it closed."""
     from app.db.models import PendingOrder
     from app.services.pending_orders import cancel_pending_order
+
     await session.refresh(row)
-    resting = await session.scalar(select(PendingOrder).where(
-        PendingOrder.position_id == row.id, PendingOrder.purpose == "exit", PendingOrder.status == "OPEN"))
+    resting = await session.scalar(
+        select(PendingOrder).where(
+            PendingOrder.position_id == row.id, PendingOrder.purpose == "exit", PendingOrder.status == "OPEN"
+        )
+    )
     if resting is not None:
         await cancel_pending_order(client, session, resting)
     if row.status != "OPEN" or row.shares <= 0:
@@ -162,10 +178,10 @@ async def manual_exit(client: TradingDeskClient, session: AsyncSession, row: Pos
         "sell",
         row.shares,
         order_type="FOK",
-        client_order_id=f"manual-exit-{row.token_id}-{int(datetime.now(timezone.utc).timestamp())}",
+        client_order_id=f"manual-exit-{row.token_id}-{int(datetime.now(UTC).timestamp())}",
     )
     row.status = "CLOSED_MANUAL"
-    row.closed_at = datetime.now(timezone.utc)
+    row.closed_at = datetime.now(UTC)
     row.closed_reason = "Manual exit"
     row.exit_price = exit_price
     row.exit_price_source = "estimate"
@@ -187,11 +203,15 @@ async def recover_positions(client: TradingDeskClient, session=None) -> list[Pos
     coverage = await history_status(client, session)
     if not coverage["history_complete"]:
         return []
-    from app.db.models import PendingOrder, OrderSubmission
+    from app.db.models import OrderSubmission, PendingOrder
+
     approved = set(await session.scalars(select(PendingOrder.clob_order_id).where(PendingOrder.purpose == "open")))
     linked = submission_orders((await session.scalars(select(OrderSubmission))).all())
-    approved.update(order_id for order_id, info in linked.items()
-        if str((info["request"].get("body") or {}).get("side", "")).lower() == "buy")
+    approved.update(
+        order_id
+        for order_id, info in linked.items()
+        if str((info["request"].get("body") or {}).get("side", "")).lower() == "buy"
+    )
     if not approved:
         return []
     fills = await cached_fills(client, session)
@@ -206,8 +226,16 @@ async def recover_positions(client: TradingDeskClient, session=None) -> list[Pos
         if abs(float(cycle["quantity"]) - shares) > 0.0000005:
             continue
         label, question, _ = await resolve_market_label(client, cycle["condition_id"] or "", cycle["token_id"])
-        recovered.append(Position(label, question, cycle["token_id"], float(cycle["cost"] / cycle["quantity"]),
-            shares, cycle["condition_id"] or ""))
+        recovered.append(
+            Position(
+                label,
+                question,
+                cycle["token_id"],
+                float(cycle["cost"] / cycle["quantity"]),
+                shares,
+                cycle["condition_id"] or "",
+            )
+        )
     return recovered
 
 
@@ -219,9 +247,7 @@ async def reconcile_positions(client: TradingDeskClient, session: AsyncSession) 
         for trade in history.get("trades", [])
         if isinstance(trade, dict) and trade.get("asset_id") and trade.get("market")
     }
-    open_rows = (
-        await session.scalars(select(PositionRow).where(PositionRow.status == "OPEN"))
-    ).all()
+    open_rows = (await session.scalars(select(PositionRow).where(PositionRow.status == "OPEN"))).all()
     for row in open_rows:
         try:
             shares = await conditional_shares(client, row.token_id, refresh=True)
@@ -240,13 +266,13 @@ async def reconcile_positions(client: TradingDeskClient, session: AsyncSession) 
                 row.exit_price = payout
                 row.exit_price_source = "resolution"
                 row.status = "CLOSED_RESOLVED"
-                row.closed_at = datetime.now(timezone.utc)
+                row.closed_at = datetime.now(UTC)
                 row.closed_reason = "Market resolved"
                 await session.commit()
                 continue
         if shares <= 0:
             row.status = "CLOSED_RESOLVED"
-            row.closed_at = datetime.now(timezone.utc)
+            row.closed_at = datetime.now(UTC)
             row.closed_reason = "Stale (no shares)"
             await session.commit()
             continue
@@ -269,10 +295,18 @@ async def resolved_market_rows(client: TradingDeskClient, session=None) -> list[
         async with session_factory() as own_session:
             return await resolved_market_rows(client, own_session)
     rows = await closed_execution_rows(client, session)
-    return [dict(market=row["market"], outcome=row["outcome"], shares=f'{row["shares"]:.4f}',
-        entry=f'{row["entry"]:.4f}', result=row["result"],
-        pnl=f'{row["pnl"]:+.4f}' if row["pnl"] is not None else "--")
-        for row in rows if row["close_type"] == "Resolved"]
+    return [
+        dict(
+            market=row["market"],
+            outcome=row["outcome"],
+            shares=f"{row['shares']:.4f}",
+            entry=f"{row['entry']:.4f}",
+            result=row["result"],
+            pnl=f"{row['pnl']:+.4f}" if row["pnl"] is not None else "--",
+        )
+        for row in rows
+        if row["close_type"] == "Resolved"
+    ]
 
 
 async def closed_trade_rows(client: TradingDeskClient, session: AsyncSession) -> list[dict[str, Any]]:

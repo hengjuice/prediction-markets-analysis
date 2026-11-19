@@ -4,12 +4,14 @@ Extracted from ``SportsBettingBot``'s static methods and ``managed_team_bets``'s
 module-level helpers so both strategies (and the API layer) share one
 implementation instead of one importing the other's bot class for statics.
 """
+
 from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timezone
-from typing import Any, Mapping
+from collections.abc import Mapping
+from datetime import UTC, date, datetime
+from typing import Any
 
 
 def market_list(data: Any) -> list[dict[str, Any]]:
@@ -39,7 +41,7 @@ def outcomes(market: Mapping[str, Any]) -> list[tuple[str, str]]:
         ids = json.loads(ids)
     if isinstance(outcome_names, str):
         outcome_names = json.loads(outcome_names)
-    return list(zip(map(str, outcome_names), map(str, ids)))
+    return list(zip(map(str, outcome_names), map(str, ids), strict=False))
 
 
 def number(data: Any, *keys: str, default: float | None = None) -> float:
@@ -73,7 +75,7 @@ def close_time(market: dict[str, Any]) -> datetime | None:
         if value:
             try:
                 parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-                return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+                return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
             except ValueError:
                 continue
     return None
@@ -103,7 +105,7 @@ def token_prices(market: dict[str, Any]) -> dict[str, float]:
     if isinstance(prices, str):
         prices = json.loads(prices)
     result: dict[str, float] = {}
-    for token_id, price in zip(ids, prices):
+    for token_id, price in zip(ids, prices, strict=False):
         try:
             result[str(token_id)] = float(price)
         except (TypeError, ValueError):

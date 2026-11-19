@@ -1,7 +1,7 @@
 # Moreton Trading Console
 
 Moreton is a prediction-market trading bot and dashboard built on the Trading
-Desk API (see [`TRADER_GUIDE.md`](TRADER_GUIDE.md)). It manages positions with
+Desk API (see [`docs/TRADER_GUIDE.md`](docs/TRADER_GUIDE.md)). It manages positions with
 stop-loss/take-profit, places and edits limit orders, and displays positions,
 orders, and portfolio values in a web UI.
 
@@ -11,12 +11,13 @@ Use **Windows PowerShell**, not a WSL terminal. The commands below use the
 single Windows Python environment at the repository root (`.venv`). No
 activation script is needed.
 
-If you have already completed setup, open two PowerShell terminals.
+If you have already completed setup, open two PowerShell terminals in the
+repository root (the folder containing this README).
 
 **Terminal 1 — backend:**
 
 ```powershell
-cd C:\Users\jheng\Documents\prediction-markets-analysis\backend
+cd backend
 ..\.venv\Scripts\python.exe -m alembic upgrade head
 ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
@@ -28,7 +29,7 @@ minutes.
 **Terminal 2 — dashboard:**
 
 ```powershell
-cd C:\Users\jheng\Documents\prediction-markets-analysis\frontend
+cd frontend
 npm.cmd run dev -- --port 5173 --strictPort
 ```
 
@@ -43,14 +44,12 @@ browser origin. The dashboard connects to the backend at `127.0.0.1:8000`.
 
 Prerequisites: **uv** and a current **Node.js LTS** installation, including npm.
 The Windows setup has been verified with Python 3.14. uv can download that
-Python version if it is not already installed. Change the repository path
-below if your checkout is elsewhere.
+Python version if it is not already installed. Run these commands from the
+repository root.
 
 ```powershell
-cd C:\Users\jheng\Documents\prediction-markets-analysis
-
 uv venv --python 3.14 .venv
-uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r backend\requirements-dev.txt
+uv pip install --python .venv\Scripts\python.exe -r backend\requirements-dev.txt
 
 cd frontend
 npm.cmd ci
@@ -111,9 +110,11 @@ settings remain available.
   database migrations, and REST/WebSocket API.
 - `frontend/` — React + Vite dashboard with positions, orders, market browser,
   portfolio values, and strategy settings.
-- `managed_team_bets.py`, `sports_betting_bot.py`, `tomorrows_team_bets.py`,
-  `trading_desk_client.py` — original standalone CLI scripts, superseded by
-  `backend/` and retained for reference.
+- `docs/` — Trading Desk API guide and Postman collection.
+- `scripts/` — PowerShell start/stop helpers.
+- `legacy/` — original standalone CLI scripts and notebook, superseded by
+  `backend/` and retained for reference. They have their own
+  `legacy/requirements.txt` and are not used by the console.
 
 ## Checks
 
@@ -121,10 +122,20 @@ From the repository root:
 
 ```powershell
 cd backend
+..\.venv\Scripts\python.exe -m ruff format .
+..\.venv\Scripts\python.exe -m ruff check .
 ..\.venv\Scripts\python.exe -m pytest -q
 cd ..\frontend
+npm.cmd run lint
+npm.cmd test
 npm.cmd run build
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on every push
+to `main` and on pull requests.
+
+Backend dependencies in `backend/requirements.txt` are pinned to exact
+versions. To upgrade one, change its version, reinstall, and rerun the checks.
 
 ## Operational notes
 
@@ -408,7 +419,7 @@ copy a selected backup to the database path configured in `.env`, then run
 `alembic upgrade head` before restarting. No automatic restore is performed.
 
 Stream protocol reference: https://github.com/Polymarket/agent-skills/blob/main/websocket.md
-Fee and execution contract: this repository's `TRADER_GUIDE.md`.
+Fee and execution contract: this repository's `docs/TRADER_GUIDE.md`.
 
 
 Open positions are checked for resolution by an independent worker every five

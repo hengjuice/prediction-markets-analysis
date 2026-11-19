@@ -1,14 +1,15 @@
 """Read-only execution history worker, independent of position monitoring."""
+
 import asyncio
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 
 from app.db.models import ExecutionMarketMetadata
-from app.services.fill_ledger import account_key, cached_fills, sync_fill_page, utc
 from app.services.execution_accounting import apply_confirmed_accounting
+from app.services.fill_ledger import account_key, cached_fills, sync_fill_page, utc
 
 logger = logging.getLogger(__name__)
 
@@ -17,13 +18,25 @@ async def refresh_market_metadata(client, session):
     key = account_key(client)
     fills = await cached_fills(client, session)
     conditions = {fill.condition_id for fill in fills if fill.condition_id}
-    cached = {row.condition_id: row for row in (await session.scalars(
-        select(ExecutionMarketMetadata).where(ExecutionMarketMetadata.account_key == key))).all()}
-    now = datetime.now(timezone.utc)
-    todo = sorted((condition for condition in conditions if condition not in cached or
-        (now - utc(cached[condition].checked_at)).total_seconds() >= 300),
-        key=lambda condition: utc(cached[condition].checked_at) if condition in cached else datetime.min.replace(tzinfo=timezone.utc))[:20]
+    cached = {
+        row.condition_id: row
+        for row in (
+            await session.scalars(select(ExecutionMarketMetadata).where(ExecutionMarketMetadata.account_key == key))
+        ).all()
+    }
+    now = datetime.now(UTC)
+    todo = sorted(
+        (
+            condition
+            for condition in conditions
+            if condition not in cached or (now - utc(cached[condition].checked_at)).total_seconds() >= 300
+        ),
+        key=lambda condition: (
+            utc(cached[condition].checked_at) if condition in cached else datetime.min.replace(tzinfo=UTC)
+        ),
+    )[:20]
     semaphore = asyncio.Semaphore(4)
+
     async def read(condition):
         async with semaphore:
             try:
@@ -31,13 +44,19 @@ async def refresh_market_metadata(client, session):
                 return condition, data if isinstance(data, dict) else None
             except Exception:
                 return condition, None
+
     for condition, data in await asyncio.gather(*(read(condition) for condition in todo)):
         if data is None:
             continue
         row = cached.get(condition)
         if row is None:
-            row = ExecutionMarketMetadata(cache_key=hashlib.sha256(f"{key}|{condition}".encode()).hexdigest(),
-                account_key=key, condition_id=condition, data_json=data, checked_at=now)
+            row = ExecutionMarketMetadata(
+                cache_key=hashlib.sha256(f"{key}|{condition}".encode()).hexdigest(),
+                account_key=key,
+                condition_id=condition,
+                data_json=data,
+                checked_at=now,
+            )
             session.add(row)
         else:
             row.data_json, row.checked_at = data, now

@@ -4,6 +4,7 @@ SQLAlchemy-backed positions table.
 Usage (from backend/):
     python -m scripts.migrate_legacy_positions ../managed_positions.sqlite3
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -28,7 +29,7 @@ async def migrate(legacy_db_path: str) -> None:
 
     async with session_factory() as session:
         imported = 0
-        for token_id, team, question, entry_price, shares, status, updated_at in rows:
+        for token_id, team, question, entry_price, shares, status, _updated_at in rows:
             session.add(
                 PositionRow(
                     token_id=token_id,

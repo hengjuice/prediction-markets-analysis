@@ -4,6 +4,7 @@ Replaces the two near-duplicate implementations that existed in the original
 ``managed_team_bets.py`` (``recovered_market_label`` and an inline block
 inside ``resolved_market_rows``).
 """
+
 from __future__ import annotations
 
 import json
@@ -12,9 +13,7 @@ from typing import Any
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
 
 
-async def resolve_market_label(
-    client: TradingDeskClient, condition_id: str, token_id: str
-) -> tuple[str, str, str]:
+async def resolve_market_label(client: TradingDeskClient, condition_id: str, token_id: str) -> tuple[str, str, str]:
     """Return (team_label, question, outcome) for a token, best-effort.
 
     ``team_label`` is ``"{question} [{outcome}]"`` when the outcome can be
@@ -52,6 +51,6 @@ def _outcome_for_token(market: dict[str, Any], token_id: str) -> str | None:
     if isinstance(token_ids, str):
         token_ids = json.loads(token_ids)
     return next(
-        (str(name) for name, token in zip(outcomes or [], token_ids or []) if str(token) == token_id),
+        (str(name) for name, token in zip(outcomes or [], token_ids or [], strict=False) if str(token) == token_id),
         None,
     )

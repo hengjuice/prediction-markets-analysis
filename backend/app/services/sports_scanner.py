@@ -6,10 +6,11 @@ positive-edge opportunities and reports (or, if live, fires) them. This is a
 stateless, one-shot strategy: no positions are persisted for it (see the
 "managed" strategy in ``managed_positions.py`` for persisted positions).
 """
+
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
 from app.config import get_settings
@@ -81,6 +82,7 @@ class SportsBettingBot:
                 # Unknown fee data must never make a strategy look profitable.
                 try:
                     from app.services.order_rules import decimal_value
+
                     fee_rate = float(decimal_value(fee["fee_rate"]))
                     exponent = float(decimal_value(fee.get("fee_exponent", 1)))
                     if fee_rate < 0 or not 0 <= exponent <= 10 or not 0 < price < 1:

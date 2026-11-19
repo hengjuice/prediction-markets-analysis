@@ -1,7 +1,8 @@
 """Upstream availability, independent from the dashboard WebSocket."""
+
 import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 from fastapi import APIRouter, Depends
@@ -24,5 +25,8 @@ async def trading_desk_status(client: TradingDeskClient = Depends(get_trading_de
             status = "degraded"
     except (TradingDeskError, httpx.HTTPError, TimeoutError):
         status = "offline"
-    return {"status": status, "latency_ms": round((time.perf_counter() - started) * 1000),
-            "checked_at": datetime.now(timezone.utc).isoformat()}
+    return {
+        "status": status,
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+        "checked_at": datetime.now(UTC).isoformat(),
+    }

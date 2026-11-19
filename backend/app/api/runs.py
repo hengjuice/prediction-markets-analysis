@@ -12,11 +12,7 @@ router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 @router.get("")
 async def list_runs(limit: int = 50, session: AsyncSession = Depends(get_db_session)) -> list[dict]:
-    rows = (
-        await session.scalars(
-            select(RunLog).order_by(RunLog.created_at.desc()).limit(limit)
-        )
-    ).all()
+    rows = (await session.scalars(select(RunLog).order_by(RunLog.created_at.desc()).limit(limit))).all()
     return [
         {
             "id": row.id,

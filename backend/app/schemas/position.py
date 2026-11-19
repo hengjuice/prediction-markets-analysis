@@ -15,10 +15,11 @@ class ExitRequest(BaseModel):
     limit_price: float | None = Field(default=None, gt=0, lt=1)
 
     @model_validator(mode="after")
-    def _limit_needs_price(self) -> "ExitRequest":
+    def _limit_needs_price(self) -> ExitRequest:
         if self.order_type == "limit" and self.limit_price is None:
             raise ValueError("limit_price is required when order_type is 'limit'")
         from app.services.advanced_order_rules import validate_duration
+
         if self.order_type == "limit":
             validate_duration(self.time_in_force, self.expiration, check_future=False)
         elif self.time_in_force != "GTC" or self.expiration is not None:
@@ -56,13 +57,14 @@ class OpenPositionRequest(BaseModel):
     confirm: bool = False
 
     @model_validator(mode="after")
-    def _validate_sizing(self) -> "OpenPositionRequest":
+    def _validate_sizing(self) -> OpenPositionRequest:
         if (self.stake is None) == (self.shares is None):
             raise ValueError("provide exactly one of stake or shares")
         if self.order_type == "limit":
             if self.limit_price is None:
                 raise ValueError("limit_price is required when order_type is 'limit'")
         from app.services.advanced_order_rules import validate_duration
+
         if self.order_type == "limit":
             validate_duration(self.time_in_force, self.expiration, check_future=False)
         elif self.time_in_force != "GTC" or self.expiration is not None:

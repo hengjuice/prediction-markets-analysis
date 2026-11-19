@@ -7,15 +7,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
-from app.db.models import RunLog
-from app.db.models import StrategyConfig
+from app.db.models import RunLog, StrategyConfig
 from app.deps import get_db_session, get_monitor_manager, get_trading_desk_client
 from app.monitor.manager import MonitorManager
 from app.safety import assert_live_confirmed
-from app.services.submission_intents import execute_submission
 from app.schemas.strategy import ManagedEnterRequest, ScannerRunRequest, StrategyConfigUpdate
 from app.services.managed_positions import enter_positions
 from app.services.sports_scanner import BotConfig, SportsBettingBot
+from app.services.submission_intents import execute_submission
 from app.services.team_signals import find_positions, today_utc
 
 router = APIRouter(prefix="/api/strategies", tags=["strategies"])
@@ -68,9 +67,7 @@ async def update_strategy_config(
 ) -> dict:
     if strategy_key not in DEFAULT_CONFIGS:
         raise HTTPException(status_code=404, detail=f"unknown strategy '{strategy_key}'")
-    row = await session.scalar(
-        select(StrategyConfig).where(StrategyConfig.strategy_key == strategy_key)
-    )
+    row = await session.scalar(select(StrategyConfig).where(StrategyConfig.strategy_key == strategy_key))
     merged = {**DEFAULT_CONFIGS[strategy_key], **(row.config_json if row else {}), **body.config}
     if row is None:
         row = StrategyConfig(strategy_key=strategy_key, config_json=merged)
@@ -174,9 +171,15 @@ async def managed_team_bets_enter(
     client: TradingDeskClient = Depends(get_trading_desk_client),
 ) -> dict:
     assert_live_confirmed(body.confirm)
-    return await execute_submission(session, client, body.request_id, "strategy:managed_team_bets",
+    return await execute_submission(
+        session,
+        client,
+        body.request_id,
+        "strategy:managed_team_bets",
         body.model_dump(mode="json", exclude={"request_id", "confirm"}),
-        lambda guarded: _managed_team_bets_enter(body, session, guarded), allow_multiple=True)
+        lambda guarded: _managed_team_bets_enter(body, session, guarded),
+        allow_multiple=True,
+    )
 
 
 @router.post("/sports_scanner/run")
@@ -188,6 +191,12 @@ async def sports_scanner_run(
     if not body.live:
         return await _sports_scanner_run(body, session, client)
     assert_live_confirmed(body.confirm)
-    return await execute_submission(session, client, body.request_id, "strategy:sports_scanner",
+    return await execute_submission(
+        session,
+        client,
+        body.request_id,
+        "strategy:sports_scanner",
         body.model_dump(mode="json", exclude={"request_id", "confirm"}),
-        lambda guarded: _sports_scanner_run(body, session, guarded), allow_multiple=True)
+        lambda guarded: _sports_scanner_run(body, session, guarded),
+        allow_multiple=True,
+    )

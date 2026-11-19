@@ -40,9 +40,24 @@ class EditPendingOrderRequest(BaseModel):
     take_profit: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
-    def _at_least_one(self) -> "EditPendingOrderRequest":
-        if (self.price is not None or self.size is not None or self.time_in_force is not None or self.expiration is not None) and self.request_id is None:
+    def _at_least_one(self) -> EditPendingOrderRequest:
+        if (
+            self.price is not None
+            or self.size is not None
+            or self.time_in_force is not None
+            or self.expiration is not None
+        ) and self.request_id is None:
             raise ValueError("request_id is required for an order replacement")
-        if self.price is None and self.size is None and self.stop_loss is None and self.take_profit is None and "trailing_stop" not in self.model_fields_set and self.time_in_force is None and self.expiration is None and self.stop_loss_enabled is None and self.take_profit_enabled is None:
+        if (
+            self.price is None
+            and self.size is None
+            and self.stop_loss is None
+            and self.take_profit is None
+            and "trailing_stop" not in self.model_fields_set
+            and self.time_in_force is None
+            and self.expiration is None
+            and self.stop_loss_enabled is None
+            and self.take_profit_enabled is None
+        ):
             raise ValueError("provide at least one of price, size, stop_loss, take_profit")
         return self

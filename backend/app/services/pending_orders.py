@@ -14,20 +14,22 @@ variants (common to Polymarket-CLOB-style APIs) — verify against one real
 order's response the first time this runs live and adjust the candidate keys
 in ``_order_fill_status`` if they don't match.
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
-from app.db.models import PendingOrder, Position as PositionRow, RunLog
-from app.services import market_parsing
-from app.services.order_rules import validate_order
+from app.db.models import PendingOrder, RunLog
+from app.db.models import Position as PositionRow
 from app.safety import assert_live_enabled
+from app.services import market_parsing
 from app.services.order_lock import serialized_order_update
+from app.services.order_rules import validate_order
 
 
 @serialized_order_update
@@ -50,7 +52,15 @@ async def place_open_limit_order(
     time_in_force: str = "GTC",
     expiration: int | None = None,
 ) -> PendingOrder:
-    response = await client.place_limit_order(token_id, "buy", price, size, order_type=time_in_force, condition_id=condition_id, **({"expiration":expiration} if expiration is not None else {}))
+    response = await client.place_limit_order(
+        token_id,
+        "buy",
+        price,
+        size,
+        order_type=time_in_force,
+        condition_id=condition_id,
+        **({"expiration": expiration} if expiration is not None else {}),
+    )
     clob_order_id = str(response.get("clob_order_id"))
     order = PendingOrder(
         clob_order_id=clob_order_id,
@@ -62,10 +72,13 @@ async def place_open_limit_order(
         purpose="open",
         question=question,
         outcome=outcome,
-        stop_loss_enabled=stop_loss_enabled, take_profit_enabled=take_profit_enabled,
+        stop_loss_enabled=stop_loss_enabled,
+        take_profit_enabled=take_profit_enabled,
         stop_loss=stop_loss,
         take_profit=take_profit,
-        trailing_stop=trailing_stop, time_in_force=time_in_force, expiration=expiration,
+        trailing_stop=trailing_stop,
+        time_in_force=time_in_force,
+        expiration=expiration,
         strategy=strategy,
     )
     session.add(order)
@@ -84,7 +97,13 @@ async def place_open_limit_order(
 
 @serialized_order_update
 async def place_exit_limit_order(
-    client: TradingDeskClient, session: AsyncSession, position: PositionRow, price: float, *, time_in_force="GTC", expiration=None
+    client: TradingDeskClient,
+    session: AsyncSession,
+    position: PositionRow,
+    price: float,
+    *,
+    time_in_force="GTC",
+    expiration=None,
 ) -> PendingOrder:
     """Rest a GTC sell for this position. Only one resting exit may be open
     at a time — otherwise it can race the monitor loop's own threshold-
@@ -102,10 +121,16 @@ async def place_exit_limit_order(
         )
     )
     if existing_exit is not None:
-        raise ValueError(
-            f"position {position.id} already has an open exit order ({existing_exit.clob_order_id})"
-        )
-    response = await client.place_limit_order(position.token_id, "sell", price, position.shares, order_type=time_in_force, condition_id=position.condition_id, **({"expiration":expiration} if expiration is not None else {}))
+        raise ValueError(f"position {position.id} already has an open exit order ({existing_exit.clob_order_id})")
+    response = await client.place_limit_order(
+        position.token_id,
+        "sell",
+        price,
+        position.shares,
+        order_type=time_in_force,
+        condition_id=position.condition_id,
+        **({"expiration": expiration} if expiration is not None else {}),
+    )
     clob_order_id = str(response.get("clob_order_id"))
     order = PendingOrder(
         clob_order_id=clob_order_id,
@@ -114,7 +139,9 @@ async def place_exit_limit_order(
         side="sell",
         price=price,
         size=position.shares,
-        purpose="exit", time_in_force=time_in_force, expiration=expiration,
+        purpose="exit",
+        time_in_force=time_in_force,
+        expiration=expiration,
         question=position.question,
         outcome="",
         position_id=position.id,
@@ -192,7 +219,17 @@ async def edit_pending_order(
     await session.refresh(order)
     if order.status != "OPEN":
         raise ValueError(f"order {order.id} is not open (status={order.status})")
-    if price is None and size is None and stop_loss is None and take_profit is None and not update_trailing and time_in_force is None and expiration is None and stop_loss_enabled is None and take_profit_enabled is None:
+    if (
+        price is None
+        and size is None
+        and stop_loss is None
+        and take_profit is None
+        and not update_trailing
+        and time_in_force is None
+        and expiration is None
+        and stop_loss_enabled is None
+        and take_profit_enabled is None
+    ):
         raise ValueError("provide at least one of price, size, stop_loss, take_profit")
 
     if price is None and size is None and time_in_force is None and expiration is None:
@@ -217,12 +254,14 @@ async def edit_pending_order(
     new_duration = time_in_force or order.time_in_force or "GTC"
     new_expiration = (expiration if expiration is not None else order.expiration) if new_duration == "GTD" else None
     from app.services.advanced_order_rules import validate_duration
+
     validate_duration(new_duration, new_expiration)
     assert_live_enabled()
     # Invalid replacement terms must leave the existing resting order intact.
     await validate_order(client, order.token_id, order.condition_id, new_price, new_size)
     if order.side == "sell":
         from app.services.order_submission import sell_holdings
+
         holdings = await sell_holdings(client, order.token_id)
         own_remaining = max(0, order.size - (order.filled_size or 0))
         if new_size > holdings["available_shares"] + own_remaining:
@@ -234,11 +273,20 @@ async def edit_pending_order(
         new_size = max(0, order.size - (order.filled_size or 0))
     if order.side == "sell":
         from app.services.order_submission import sell_holdings
+
         holdings = await sell_holdings(client, order.token_id)
         if new_size > holdings["available_shares"]:
             raise ValueError("Replacement exceeds the shares now available; no replacement was submitted")
 
-    response = await client.place_limit_order(order.token_id, order.side, new_price, new_size, order_type=new_duration, condition_id=order.condition_id, **({"expiration":new_expiration} if new_expiration is not None else {}))
+    response = await client.place_limit_order(
+        order.token_id,
+        order.side,
+        new_price,
+        new_size,
+        order_type=new_duration,
+        condition_id=order.condition_id,
+        **({"expiration": new_expiration} if new_expiration is not None else {}),
+    )
     clob_order_id = str(response.get("clob_order_id"))
     replacement = PendingOrder(
         clob_order_id=clob_order_id,
@@ -256,7 +304,8 @@ async def edit_pending_order(
         stop_loss=new_stop_loss,
         take_profit=new_take_profit,
         trailing_stop=trailing_stop if update_trailing else order.trailing_stop,
-        time_in_force=new_duration, expiration=new_expiration,
+        time_in_force=new_duration,
+        expiration=new_expiration,
         strategy=order.strategy,
     )
     session.add(replacement)
@@ -314,9 +363,7 @@ async def _market_has_closed(client: TradingDeskClient, condition_id: str) -> bo
 
 @serialized_order_update
 async def check_pending_orders(client: TradingDeskClient, session: AsyncSession) -> None:
-    pending = (
-        await session.scalars(select(PendingOrder).where(PendingOrder.status == "OPEN"))
-    ).all()
+    pending = (await session.scalars(select(PendingOrder).where(PendingOrder.status == "OPEN"))).all()
     for order in pending:
         try:
             try:
@@ -361,7 +408,7 @@ async def apply_order_fill(session, order, filled, cancelled, matched):
     order.filled_size = max(order.filled_size or 0, cumulative_size)
     if filled:
         order.status = "FILLED"
-        order.filled_at = datetime.now(timezone.utc)
+        order.filled_at = datetime.now(UTC)
     elif cancelled:
         order.status = "CANCELLED"
     if matched_size <= 0:
@@ -374,9 +421,7 @@ async def apply_order_fill(session, order, filled, cancelled, matched):
         return
 
     if order.purpose == "open":
-        existing = await session.scalar(
-            select(PositionRow).where(PositionRow.token_id == order.token_id)
-        )
+        existing = await session.scalar(select(PositionRow).where(PositionRow.token_id == order.token_id))
         if existing is None:
             session.add(
                 PositionRow(
@@ -385,8 +430,10 @@ async def apply_order_fill(session, order, filled, cancelled, matched):
                     strategy=order.strategy,
                     team=f"{order.question} [{order.outcome}]",
                     question=order.question,
-                    stop_loss_enabled=order.stop_loss_enabled, take_profit_enabled=order.take_profit_enabled,
-                    trailing_stop=order.trailing_stop, trailing_high_water=None,
+                    stop_loss_enabled=order.stop_loss_enabled,
+                    take_profit_enabled=order.take_profit_enabled,
+                    trailing_stop=order.trailing_stop,
+                    trailing_high_water=None,
                     entry_price=order.price,
                     shares=matched_size,
                     status="OPEN",
@@ -433,7 +480,7 @@ async def apply_order_fill(session, order, filled, cancelled, matched):
             existing.trailing_high_water = None
             existing.stop_loss = order.stop_loss if order.stop_loss is not None else 0.20
             existing.take_profit = order.take_profit if order.take_profit is not None else 0.50
-            existing.opened_at = datetime.now(timezone.utc)
+            existing.opened_at = datetime.now(UTC)
             existing.exit_request_id = None
             existing.closed_at = None
             existing.closed_reason = None
@@ -447,7 +494,7 @@ async def apply_order_fill(session, order, filled, cancelled, matched):
                 position.entry_fee_basis *= position.shares / previous_shares
             if position.shares <= 0.0000005:
                 position.status = "CLOSED_LIMIT"
-                position.closed_at = datetime.now(timezone.utc)
+                position.closed_at = datetime.now(UTC)
                 position.closed_reason = "Limit exit filled"
                 position.exit_price = order.price
                 position.exit_price_source = "estimate"

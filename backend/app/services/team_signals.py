@@ -5,10 +5,11 @@ finding opportunities and acting on them; execution (placing the entry order,
 persisting the ``Position`` row, reconciling, exiting) lives in
 ``managed_positions.py`` and takes this module's ``Position`` as its input.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
@@ -28,7 +29,7 @@ class Position:
 
 
 def today_utc() -> date:
-    return datetime.now(timezone.utc).date()
+    return datetime.now(UTC).date()
 
 
 async def find_positions(client: TradingDeskClient, today: date, stake: float) -> list[Position]:
@@ -49,7 +50,8 @@ async def find_positions(client: TradingDeskClient, today: date, stake: float) -
             continue
         match_date, group = min(matches, key=lambda item: item[0])
         sides = [
-            market for market in markets
+            market
+            for market in markets
             if market_parsing.market_group(market) == group
             and market_parsing.next_match_date(market) == match_date
             and market_parsing.yes_token(market)

@@ -2,16 +2,15 @@ import sys
 from logging.config import fileConfig
 from pathlib import Path
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import get_settings  # noqa: E402
-from app.db.base import Base  # noqa: E402
 from app.db import models  # noqa: E402,F401  (registers tables on Base.metadata)
+from app.db.base import Base  # noqa: E402
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -26,9 +25,7 @@ target_metadata = Base.metadata
 
 # Alembic needs a *sync* driver even though the app runs on aiosqlite at
 # runtime — same database file, different driver, migration-tooling only.
-config.set_main_option(
-    "sqlalchemy.url", get_settings().database_url.replace("+aiosqlite", "")
-)
+config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("+aiosqlite", ""))
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -74,9 +71,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+        context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():
             context.run_migrations()

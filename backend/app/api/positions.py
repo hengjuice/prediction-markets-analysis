@@ -12,11 +12,11 @@ from app.safety import assert_live_confirmed
 from app.schemas.position import ExitRequest, OpenPositionRequest, RiskAdjustRequest
 from app.services import market_parsing
 from app.services.managed_positions import Position, enter_positions, manual_exit
+from app.services.order_lock import serialized_order_update
+from app.services.order_submission import dollar_shares, submit_sell
 from app.services.pending_orders import place_exit_limit_order, place_open_limit_order
 from app.services.quotes import get_quote
-from app.services.order_submission import dollar_shares, submit_sell
 from app.services.submission_intents import execute_submission
-from app.services.order_lock import serialized_order_update
 
 router = APIRouter(prefix="/api/positions", tags=["positions"])
 
@@ -36,7 +36,8 @@ def _serialize(row: PositionRow) -> dict:
         "pnl_basis": "gross_before_fees",
         "shares": row.shares,
         "status": row.status,
-        "trailing_stop": row.trailing_stop, "trailing_high_water": row.trailing_high_water,
+        "trailing_stop": row.trailing_stop,
+        "trailing_high_water": row.trailing_high_water,
         "stop_loss_enabled": row.stop_loss_enabled,
         "take_profit_enabled": row.take_profit_enabled,
         "stop_loss": row.stop_loss,
@@ -76,9 +77,7 @@ async def _get_open_position_or_404(session: AsyncSession, position_id: int) -> 
 
 
 @router.get("")
-async def list_positions(
-    status: str = "open", session: AsyncSession = Depends(get_db_session)
-) -> list[dict]:
+async def list_positions(status: str = "open", session: AsyncSession = Depends(get_db_session)) -> list[dict]:
     query = select(PositionRow)
     if status == "open":
         query = query.where(PositionRow.status == "OPEN")
@@ -122,10 +121,13 @@ async def _open_position(
                 outcome=body.outcome,
                 price=body.limit_price,
                 size=dollar_shares(body.stake, body.limit_price) if body.stake is not None else body.shares,
-                stop_loss_enabled=body.stop_loss_enabled, take_profit_enabled=body.take_profit_enabled,
+                stop_loss_enabled=body.stop_loss_enabled,
+                take_profit_enabled=body.take_profit_enabled,
                 stop_loss=body.stop_loss,
                 take_profit=body.take_profit,
-                trailing_stop=body.trailing_stop, time_in_force=body.time_in_force, expiration=body.expiration,
+                trailing_stop=body.trailing_stop,
+                time_in_force=body.time_in_force,
+                expiration=body.expiration,
             )
         except TradingDeskError as error:
             raise HTTPException(status_code=502, detail=f"limit order failed: {error.body}") from error
@@ -159,10 +161,18 @@ async def _open_position(
         condition_id=body.condition_id,
     )
     try:
-        entered = await enter_positions(client, session, [position], stake, strategy="managed_manual", protection={
-            name: getattr(body, name) for name in ("stop_loss", "take_profit", "trailing_stop", "stop_loss_enabled", "take_profit_enabled")
-            if name in body.model_fields_set and (getattr(body, name) is not None or name == "trailing_stop")
-        })
+        entered = await enter_positions(
+            client,
+            session,
+            [position],
+            stake,
+            strategy="managed_manual",
+            protection={
+                name: getattr(body, name)
+                for name in ("stop_loss", "take_profit", "trailing_stop", "stop_loss_enabled", "take_profit_enabled")
+                if name in body.model_fields_set and (getattr(body, name) is not None or name == "trailing_stop")
+            },
+        )
     except TradingDeskError as error:
         raise HTTPException(status_code=502, detail=f"open order failed: {error.body}") from error
     if not entered:
@@ -193,7 +203,9 @@ async def _exit_position(
 
     if body.order_type == "limit":
         try:
-            order = await place_exit_limit_order(client, session, row, body.limit_price, time_in_force=body.time_in_force, expiration=body.expiration)
+            order = await place_exit_limit_order(
+                client, session, row, body.limit_price, time_in_force=body.time_in_force, expiration=body.expiration
+            )
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         except TradingDeskError as error:
@@ -223,7 +235,13 @@ async def adjust_risk(
     position_id: int, body: RiskAdjustRequest, session: AsyncSession = Depends(get_db_session)
 ) -> dict:
     row = await _get_open_position_or_404(session, position_id)
-    if body.stop_loss is None and body.take_profit is None and "trailing_stop" not in body.model_fields_set and body.stop_loss_enabled is None and body.take_profit_enabled is None:
+    if (
+        body.stop_loss is None
+        and body.take_profit is None
+        and "trailing_stop" not in body.model_fields_set
+        and body.stop_loss_enabled is None
+        and body.take_profit_enabled is None
+    ):
         raise HTTPException(status_code=400, detail="provide stop_loss and/or take_profit")
     if "trailing_stop" in body.model_fields_set and body.trailing_stop != row.trailing_stop:
         row.trailing_stop = body.trailing_stop
@@ -246,9 +264,14 @@ async def open_position(
     client: TradingDeskClient = Depends(get_trading_desk_client),
 ) -> dict:
     assert_live_confirmed(body.confirm)
-    return await execute_submission(session, client, body.request_id, "open",
+    return await execute_submission(
+        session,
+        client,
+        body.request_id,
+        "open",
         body.model_dump(mode="json", exclude={"request_id", "confirm"}),
-        lambda guarded: _open_position(body, session, guarded))
+        lambda guarded: _open_position(body, session, guarded),
+    )
 
 
 @router.post("/{position_id}/exit")
@@ -259,6 +282,11 @@ async def exit_position(
     client: TradingDeskClient = Depends(get_trading_desk_client),
 ) -> dict:
     assert_live_confirmed(body.confirm)
-    return await execute_submission(session, client, body.request_id, f"exit:{position_id}",
+    return await execute_submission(
+        session,
+        client,
+        body.request_id,
+        f"exit:{position_id}",
         body.model_dump(mode="json", exclude={"request_id", "confirm"}),
-        lambda guarded: _exit_position(position_id, body, session, guarded))
+        lambda guarded: _exit_position(position_id, body, session, guarded),
+    )

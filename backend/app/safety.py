@@ -8,6 +8,7 @@ send after showing the user exactly what will be ordered. Neither key alone
 is sufficient, and both are checked server-side regardless of what the
 frontend sends.
 """
+
 from __future__ import annotations
 
 from fastapi import HTTPException

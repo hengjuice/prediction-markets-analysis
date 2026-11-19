@@ -13,7 +13,6 @@ class ScannerRunRequest(BaseModel):
     live: bool = False
     confirm: bool = False
 
-
     @model_validator(mode="after")
     def _live_identity(self):
         if self.live and self.request_id is None:
