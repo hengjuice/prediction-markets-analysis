@@ -1,4 +1,5 @@
 """Submission lookup is read-only with respect to the exchange: never resend."""
+
 import asyncio
 
 import httpx
@@ -16,10 +17,21 @@ router = APIRouter(prefix="/api/submissions", tags=["submissions"])
 
 @router.get("")
 async def list_submissions(session: AsyncSession = Depends(get_db_session)) -> list[dict]:
-    unresolved = (await session.scalars(select(OrderSubmission).where(
-        OrderSubmission.status.not_in(["COMPLETED", "REJECTED"])).order_by(OrderSubmission.created_at.desc()))).all()
-    recent = (await session.scalars(select(OrderSubmission).where(
-        OrderSubmission.status.in_(["COMPLETED", "REJECTED"])).order_by(OrderSubmission.created_at.desc()).limit(10))).all()
+    unresolved = (
+        await session.scalars(
+            select(OrderSubmission)
+            .where(OrderSubmission.status.not_in(["COMPLETED", "REJECTED"]))
+            .order_by(OrderSubmission.created_at.desc())
+        )
+    ).all()
+    recent = (
+        await session.scalars(
+            select(OrderSubmission)
+            .where(OrderSubmission.status.in_(["COMPLETED", "REJECTED"]))
+            .order_by(OrderSubmission.created_at.desc())
+            .limit(10)
+        )
+    ).all()
     return [submission_status(row) for row in [*unresolved, *recent]]
 
 
@@ -35,6 +47,7 @@ async def get_submission(
     result = submission_status(row)
     if row.exchange_order_id:
         from app.services.fill_ledger import cached_fills
+
         fills = [f for f in await cached_fills(client, session) if f.order_id == row.exchange_order_id]
         if fills:
             size = sum(float(f.size) for f in fills)

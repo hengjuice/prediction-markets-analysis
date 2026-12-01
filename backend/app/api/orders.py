@@ -2,6 +2,7 @@
 own trade history (see ``closed_trade_rows`` docstring) so it survives even
 if our local DB's position records are ever lost.
 """
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,9 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
-from app.db.models import PendingOrder
+from app.db.models import PendingOrder, RunLog
 from app.db.models import Position as PositionRow
-from app.db.models import RunLog
 from app.deps import get_db_session, get_trading_desk_client
 from app.safety import assert_live_confirmed
 from app.schemas.orders import KillSwitchRequest
@@ -48,17 +48,13 @@ async def kill_switch(
     except TradingDeskError as error:
         raise HTTPException(status_code=502, detail=f"cancel-all failed: {error.body}") from error
 
-    open_orders = (
-        await session.scalars(select(PendingOrder).where(PendingOrder.status == "OPEN"))
-    ).all()
+    open_orders = (await session.scalars(select(PendingOrder).where(PendingOrder.status == "OPEN"))).all()
     for order in open_orders:
         order.status = "CANCELLED"
 
     closed_positions: list[dict] = []
     if body.close_positions:
-        open_positions = (
-            await session.scalars(select(PositionRow).where(PositionRow.status == "OPEN"))
-        ).all()
+        open_positions = (await session.scalars(select(PositionRow).where(PositionRow.status == "OPEN"))).all()
         for row in open_positions:
             try:
                 await manual_exit(client, session, row)

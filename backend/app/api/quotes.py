@@ -3,10 +3,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
-from app.services.order_rules import get_order_rules
 from app.deps import get_trading_desk_client
-from app.services.quotes import get_quote, get_market_prices
+from app.services.order_rules import get_order_rules
 from app.services.order_submission import sell_holdings
+from app.services.quotes import get_market_prices, get_quote
 
 router = APIRouter(prefix="/api/markets", tags=["quotes"])
 

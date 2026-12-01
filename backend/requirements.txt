@@ -1,10 +1,12 @@
-fastapi
-uvicorn[standard]
-httpx
-python-dotenv
-pydantic-settings
-sqlalchemy[asyncio]
-aiosqlite
-alembic
-
-websockets>=14,<17
+# Direct runtime dependencies, pinned to the versions the console is tested
+# with. Upgrade deliberately: bump a version, run the tests, then commit.
+fastapi==0.163.1
+uvicorn[standard]==0.54.0
+httpx==0.28.1
+python-dotenv==1.2.4
+pydantic==2.14.3
+pydantic-settings==2.16.3
+sqlalchemy[asyncio]==2.1.8
+aiosqlite==0.22.1
+alembic==1.20.1
+websockets==17.4

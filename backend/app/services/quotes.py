@@ -3,11 +3,12 @@ slippage": shows best bid/ask and the actual FOK fill estimate for a given
 side/amount *before* the user commits to an order, for both entering and
 exiting a position.
 """
+
 from __future__ import annotations
 
 import asyncio
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
 from app.services import market_parsing
@@ -26,16 +27,16 @@ async def get_quote(client: TradingDeskClient, token_id: str, side: str, amount:
     estimated_fill_error = None
     try:
         estimate = await client.price_estimate(token_id, side, amount, "FOK")
-        estimated_price = market_parsing.number(
-            estimate, "price", "estimated_price", "execution_price", default=None
-        )
+        estimated_price = market_parsing.number(estimate, "price", "estimated_price", "execution_price", default=None)
     except TradingDeskError as error:
         estimated_fill_error = str(error.body)
 
     reference = best_ask if side == "buy" else best_bid
     slippage_pct = None
     if estimated_price is not None and reference:
-        slippage_pct = (estimated_price - reference) / reference if side == "buy" else (reference - estimated_price) / reference
+        slippage_pct = (
+            (estimated_price - reference) / reference if side == "buy" else (reference - estimated_price) / reference
+        )
 
     return {
         "token_id": token_id,
@@ -83,9 +84,11 @@ async def get_market_prices(client: TradingDeskClient, token_id: str) -> dict:
     if not book_valid and last_price is None:
         raise TradingDeskError(502, "Live market prices are unavailable")
     return {
-        "token_id": token_id, "best_bid": best_bid, "best_ask": best_ask,
+        "token_id": token_id,
+        "best_bid": best_bid,
+        "best_ask": best_ask,
         "last_price": last_price,
         "spread": best_ask - best_bid if best_ask is not None and best_bid is not None else None,
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "fetched_at": datetime.now(UTC).isoformat(),
         "warnings": warnings,
     }

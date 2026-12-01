@@ -1,4 +1,5 @@
 """Serialize order discovery and local lifecycle changes in the single backend."""
+
 import asyncio
 from functools import wraps
 
@@ -10,4 +11,5 @@ def serialized_order_update(function):
     async def wrapped(*args, **kwargs):
         async with order_state_lock:
             return await function(*args, **kwargs)
+
     return wrapped

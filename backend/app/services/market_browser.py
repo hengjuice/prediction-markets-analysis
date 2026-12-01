@@ -10,6 +10,7 @@ one outcome pill per side, instead of one row per side each with its own
 redundant Yes/No pills — matching how these grouped ("negRisk") markets are
 actually meant to be traded.
 """
+
 from __future__ import annotations
 
 from typing import Any

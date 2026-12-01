@@ -1,0 +1,16 @@
+# Lint and format settings for the backend. Run from backend/:
+#   ..\.venv\Scripts\python.exe -m ruff format .
+#   ..\.venv\Scripts\python.exe -m ruff check .
+target-version = "py312"
+line-length = 120
+extend-exclude = ["alembic/versions"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+  "E501",  # long lines are left to the formatter
+  "B008",  # FastAPI's Depends()/Query() defaults are idiomatic
+]
+
+[lint.isort]
+known-first-party = ["app"]

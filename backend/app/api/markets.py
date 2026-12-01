@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends
 
 from app.clients.trading_desk_client import TradingDeskClient
 from app.deps import get_trading_desk_client
-from app.services.market_categories import CATEGORIES
 from app.services.market_browser import browse_markets
+from app.services.market_categories import CATEGORIES
 
 router = APIRouter(prefix="/api/markets", tags=["markets"])
 

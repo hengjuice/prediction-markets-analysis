@@ -1,12 +1,13 @@
 """Discover exchange orders without enabling automatic position management."""
+
 import logging
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.db.models import PendingOrder, Position, RunLog
-from app.services.order_rules import decimal_value
 from app.services.order_lock import serialized_order_update
+from app.services.order_rules import decimal_value
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +40,18 @@ def normalized_order(raw: dict) -> dict:
     duration = str(raw.get("order_type") or raw.get("time_in_force") or ("GTD" if expiry else "GTC")).upper()
     if duration not in {"GTC", "GTD"} or duration == "GTD" and expiry is None:
         raise ValueError("Unsupported exchange duration")
-    return dict(clob_order_id=str(order_id), token_id=str(token),
-                condition_id=str(condition) if condition else None,
-                side=side, price=float(price), size=float(size), time_in_force=duration, expiration=expiry if duration=="GTD" else None,
-                question=str(raw.get("question") or f"Token {str(token)[:16]}"),
-                outcome=str(raw.get("outcome") or ""))
+    return dict(
+        clob_order_id=str(order_id),
+        token_id=str(token),
+        condition_id=str(condition) if condition else None,
+        side=side,
+        price=float(price),
+        size=float(size),
+        time_in_force=duration,
+        expiration=expiry if duration == "GTD" else None,
+        question=str(raw.get("question") or f"Token {str(token)[:16]}"),
+        outcome=str(raw.get("outcome") or ""),
+    )
 
 
 @serialized_order_update
@@ -70,8 +78,9 @@ async def store_open_orders(session, rows: list) -> int:
         existing[row.clob_order_id] = row
         added += 1
     if added:
-        session.add(RunLog(strategy_key="reconciliation", action="discover_orders",
-                           result_json={"added": added}, live=False))
+        session.add(
+            RunLog(strategy_key="reconciliation", action="discover_orders", result_json={"added": added}, live=False)
+        )
         await session.commit()
     # Absence from this list is not evidence of a fill or cancellation. The
     # per-order status checks remain authoritative for locally known orders.
@@ -84,11 +93,17 @@ async def track_order(client, session, order: PendingOrder, stop_loss: float, ta
     if order.status != "OPEN" or order.purpose != "unmanaged" or order.side != "buy" or (order.filled_size or 0) > 0:
         raise HTTPException(409, "Only an open unmanaged buy order can be tracked")
     # Do not attach automatic exits to pre-existing or partially filled holdings.
-    existing_position = await session.scalar(select(Position.id).where(
-        Position.token_id == order.token_id, Position.status == "OPEN"))
-    other_order = await session.scalar(select(PendingOrder.id).where(
-        PendingOrder.token_id == order.token_id, PendingOrder.status == "OPEN",
-        PendingOrder.purpose != "unmanaged", PendingOrder.id != order.id))
+    existing_position = await session.scalar(
+        select(Position.id).where(Position.token_id == order.token_id, Position.status == "OPEN")
+    )
+    other_order = await session.scalar(
+        select(PendingOrder.id).where(
+            PendingOrder.token_id == order.token_id,
+            PendingOrder.status == "OPEN",
+            PendingOrder.purpose != "unmanaged",
+            PendingOrder.id != order.id,
+        )
+    )
     if existing_position is not None or other_order is not None:
         raise HTTPException(409, "This token already has a managed position or entry order")
     response = await client.get_order(order.clob_order_id)
@@ -96,9 +111,14 @@ async def track_order(client, session, order: PendingOrder, stop_loss: float, ta
         raise HTTPException(409, "Cannot verify that this order is still open")
     status = str(response.get("status") or response.get("order_status") or "").upper()
     try:
-        matched_value = next((response[key] for key in
-            ("size_matched", "matched_size", "filled_size", "matchedAmount")
-            if response.get(key) is not None), None)
+        matched_value = next(
+            (
+                response[key]
+                for key in ("size_matched", "matched_size", "filled_size", "matchedAmount")
+                if response.get(key) is not None
+            ),
+            None,
+        )
         matched = decimal_value(matched_value)
     except ValueError:
         raise HTTPException(409, "Cannot verify order fills") from None
@@ -108,8 +128,14 @@ async def track_order(client, session, order: PendingOrder, stop_loss: float, ta
     order.strategy = "managed_manual"
     order.stop_loss = stop_loss
     order.take_profit = take_profit
-    session.add(RunLog(strategy_key="managed_manual", action="track_order",
-                       payload_json={"order_id": order.id, "stop_loss": stop_loss, "take_profit": take_profit},
-                       result_json={}, live=False))
+    session.add(
+        RunLog(
+            strategy_key="managed_manual",
+            action="track_order",
+            payload_json={"order_id": order.id, "stop_loss": stop_loss, "take_profit": take_profit},
+            result_json={},
+            live=False,
+        )
+    )
     await session.commit()
     return order

@@ -1,19 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
-const ts = require('typescript');
-
-const source = fs.readFileSync(path.join(__dirname, '../src/api/client.ts'), 'utf8');
-const code = ts.transpileModule(source, { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
-} }).outputText;
+const { loadTs } = require('./loadTs.cjs');
 
 function load(fetch, values = new Map(), failWrite = false) {
   const sandbox = {
-    exports: {}, fetch, AbortController, setTimeout, clearTimeout,
+    fetch, AbortController, setTimeout, clearTimeout,
     // Deliberately omit randomUUID, matching LAN HTTP browser contexts.
     crypto: { getRandomValues: (bytes) => webcrypto.getRandomValues(bytes) },
     localStorage: {
@@ -21,8 +14,8 @@ function load(fetch, values = new Map(), failWrite = false) {
       setItem: (key, value) => { if (failWrite) throw new Error('Storage unavailable'); values.set(key, String(value)); },
     },
   };
-  vm.runInNewContext(code, sandbox);
-  return { ...sandbox.exports, values };
+  const exports = loadTs(path.join(__dirname, '../src/api/client.ts'), sandbox);
+  return { ...exports, values };
 }
 const response = (status, value) => ({ status, ok: status >= 200 && status < 300, json: async () => value });
 const order = { side: 'buy', condition_id: 'condition', token_id: 'token', question: 'Question',

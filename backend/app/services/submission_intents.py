@@ -3,11 +3,12 @@
 An uncertain submission is never resent by a retry or status check. The
 original exchange payload and stable client_order_id are retained for review.
 """
+
 import asyncio
 import hashlib
 import json
 import logging
-from datetime import timezone
+from datetime import UTC
 
 import httpx
 from fastapi import HTTPException
@@ -33,6 +34,7 @@ async def update_submission(session, request_id, **values):
 
 class SubmissionClient:
     """Run client validation normally, recording only actual exchange writes."""
+
     def __init__(self, source, session, request_id, allow_multiple=False):
         self.source = source
         self.session = session
@@ -49,7 +51,14 @@ class SubmissionClient:
     async def price_estimate(self, token_id, side, amount, order_type="FOK"):
         response = await self.source.price_estimate(token_id, side, amount, order_type)
         if isinstance(response, dict):
-            price = next((response[key] for key in ("price", "estimated_price", "execution_price") if response.get(key) is not None), None)
+            price = next(
+                (
+                    response[key]
+                    for key in ("price", "estimated_price", "execution_price")
+                    if response.get(key) is not None
+                ),
+                None,
+            )
             self.latest_quotes[(token_id, side)] = {"price": price, "amount": amount}
         return response
 
@@ -81,9 +90,17 @@ class SubmissionClient:
         body = kwargs.get("json") or {}
         if placement:
             from app.services.trading_controls import check_order
+
             await check_order(self.source, self.session, row, path, body)
-        attempts = [*(row.exchange_requests_json or []), {"method": method, "path": path, "body": kwargs.get("json"),
-            "quote": self.latest_quotes.get((body.get("token_id"), body.get("side")))}]
+        attempts = [
+            *(row.exchange_requests_json or []),
+            {
+                "method": method,
+                "path": path,
+                "body": kwargs.get("json"),
+                "quote": self.latest_quotes.get((body.get("token_id"), body.get("side"))),
+            },
+        ]
         # Commit identity and exact wire terms before sending anything.
         await update_submission(self.session, self.request_id, status="SUBMITTING", exchange_requests_json=attempts)
         try:
@@ -98,9 +115,16 @@ class SubmissionClient:
             raise
         self.accepted_write = True
         attempts[-1]["response"] = response if isinstance(response, dict) else None
-        exchange_id = (response.get("clob_order_id") or response.get("order_id") or response.get("orderID")) if isinstance(response, dict) else None
-        values = {"exchange_requests_json": attempts, "status": "ACCEPTED" if placement else "CHECKING",
-                  "exchange_response_json": response if isinstance(response, dict) else None}
+        exchange_id = (
+            (response.get("clob_order_id") or response.get("order_id") or response.get("orderID"))
+            if isinstance(response, dict)
+            else None
+        )
+        values = {
+            "exchange_requests_json": attempts,
+            "status": "ACCEPTED" if placement else "CHECKING",
+            "exchange_response_json": response if isinstance(response, dict) else None,
+        }
         if placement and exchange_id:
             values["exchange_order_id"] = str(exchange_id)
         await update_submission(self.session, self.request_id, **values)
@@ -108,7 +132,7 @@ class SubmissionClient:
 
 
 def _iso(value):
-    return value.replace(tzinfo=timezone.utc).isoformat() if value.tzinfo is None else value.isoformat()
+    return value.replace(tzinfo=UTC).isoformat() if value.tzinfo is None else value.isoformat()
 
 
 def submission_status(row):
@@ -122,16 +146,34 @@ def submission_status(row):
     }
     attempts = row.exchange_requests_json or []
     last = attempts[-1] if attempts else {}
-    stage = ("Complete" if row.status == "COMPLETED" else "Rejected" if row.status == "REJECTED" else
-        "Cancelling original order" if last.get("method") == "DELETE" and not last.get("response") else
-        "Confirming cancellation" if last.get("method") == "DELETE" else
-        "Submitting replacement" if last.get("method") == "POST" and not last.get("response") else
-        "Confirming local state" if last else "Validating terms")
-    return {"stage": stage, "request_id": row.request_id, "operation": row.operation, "status": row.status,
-            "message": messages[row.status], "error": row.error_message,
-            "exchange_order_id": row.exchange_order_id,
-            "question": row.request_json.get("question"), "side": row.request_json.get("side"),
-            "created_at": _iso(row.created_at), "updated_at": _iso(row.updated_at)}
+    stage = (
+        "Complete"
+        if row.status == "COMPLETED"
+        else "Rejected"
+        if row.status == "REJECTED"
+        else "Cancelling original order"
+        if last.get("method") == "DELETE" and not last.get("response")
+        else "Confirming cancellation"
+        if last.get("method") == "DELETE"
+        else "Submitting replacement"
+        if last.get("method") == "POST" and not last.get("response")
+        else "Confirming local state"
+        if last
+        else "Validating terms"
+    )
+    return {
+        "stage": stage,
+        "request_id": row.request_id,
+        "operation": row.operation,
+        "status": row.status,
+        "message": messages[row.status],
+        "error": row.error_message,
+        "exchange_order_id": row.exchange_order_id,
+        "question": row.request_json.get("question"),
+        "side": row.request_json.get("side"),
+        "created_at": _iso(row.created_at),
+        "updated_at": _iso(row.updated_at),
+    }
 
 
 def _saved_response(row):
@@ -143,15 +185,24 @@ def _saved_response(row):
 
 
 async def execute_submission(session, client, request_id, operation, payload, callback, allow_multiple=False):
-    fingerprint = hashlib.sha256(json.dumps({"operation": operation, "payload": payload},
-        sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    fingerprint = hashlib.sha256(
+        json.dumps(
+            {"operation": operation, "payload": payload}, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
     row = await session.get(OrderSubmission, request_id)
     if row is not None:
         if row.fingerprint != fingerprint:
             raise HTTPException(409, "This request_id belongs to different order terms; check the original submission")
         return _saved_response(row)
-    row = OrderSubmission(request_id=request_id, operation=operation, fingerprint=fingerprint,
-                          request_json=payload, status="CHECKING", exchange_requests_json=[])
+    row = OrderSubmission(
+        request_id=request_id,
+        operation=operation,
+        fingerprint=fingerprint,
+        request_json=payload,
+        status="CHECKING",
+        exchange_requests_json=[],
+    )
     session.add(row)
     try:
         await session.commit()
@@ -167,15 +218,23 @@ async def execute_submission(session, client, request_id, operation, payload, ca
         if not isinstance(result, dict):
             raise RuntimeError("Invalid submission result")
         if guarded.uncertain_write:
-            row = await update_submission(session, request_id, status="UNCERTAIN",
-                error_message="One or more exchange responses were uncertain; the submission will not be resent")
+            row = await update_submission(
+                session,
+                request_id,
+                status="UNCERTAIN",
+                error_message="One or more exchange responses were uncertain; the submission will not be resent",
+            )
             return _saved_response(row)
         row = await update_submission(session, request_id, status="COMPLETED", response_json=result)
         return _saved_response(row)
     except asyncio.CancelledError:
         await session.rollback()
-        await update_submission(session, request_id, status="UNCERTAIN",
-                                error_message="Request interrupted; verify its outcome before submitting again")
+        await update_submission(
+            session,
+            request_id,
+            status="UNCERTAIN",
+            error_message="Request interrupted; verify its outcome before submitting again",
+        )
         raise
     except Exception as error:
         await session.rollback()
@@ -189,6 +248,7 @@ async def execute_submission(session, client, request_id, operation, payload, ca
         else:
             logger.exception("Manual submission could not be completed")
             code, message = 500, "Submission could not be completed; check its saved status"
-        row = await update_submission(session, request_id, status="UNCERTAIN" if uncertain else "REJECTED",
-                                      error_code=code, error_message=message)
+        row = await update_submission(
+            session, request_id, status="UNCERTAIN" if uncertain else "REJECTED", error_code=code, error_message=message
+        )
         return _saved_response(row)

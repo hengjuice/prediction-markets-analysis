@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.trading_desk_client import TradingDeskClient
-from app.deps import get_trading_desk_client, get_db_session
+from app.deps import get_db_session, get_trading_desk_client
 from app.services.managed_positions import resolved_market_rows
 
 router = APIRouter(prefix="/api/resolved-markets", tags=["resolved-markets"])

@@ -5,6 +5,7 @@ timing) from a ``market_detail`` response.
 These are read-only enrichment for the UI, not used in any trading logic —
 kept separate from ``market_parsing.py`` (which feeds strategy decisions).
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -27,7 +28,9 @@ def extract_metadata(market: dict[str, Any]) -> dict[str, Any]:
         "image": market.get("image"),
         "icon": market.get("icon"),
         "slug": market.get("slug"),
-        "volume": _float_or_none(market.get("volumeNum") if market.get("volumeNum") is not None else market.get("volume")),
+        "volume": _float_or_none(
+            market.get("volumeNum") if market.get("volumeNum") is not None else market.get("volume")
+        ),
         "liquidity": _float_or_none(
             market.get("liquidityNum") if market.get("liquidityNum") is not None else market.get("liquidity")
         ),

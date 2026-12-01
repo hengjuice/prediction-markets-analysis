@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 import httpx
 
@@ -40,7 +41,7 @@ class TradingDeskClient:
         self.token = token
         self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout)
 
-    async def __aenter__(self) -> "TradingDeskClient":
+    async def __aenter__(self) -> TradingDeskClient:
         return self
 
     async def __aexit__(self, *exc_info) -> None:
@@ -77,14 +78,14 @@ class TradingDeskClient:
             except httpx.TransportError:
                 if method != "GET" or attempt == 2:
                     raise
-                await asyncio.sleep(0.5 * (2 ** attempt))
+                await asyncio.sleep(0.5 * (2**attempt))
                 continue
             if method != "GET" or resp.status_code not in {429, 502, 503, 504} or attempt == 2:
                 break
             try:
-                delay = min(10, max(0.5, float(resp.headers.get("retry-after", 0.5 * (2 ** attempt)))))
+                delay = min(10, max(0.5, float(resp.headers.get("retry-after", 0.5 * (2**attempt)))))
             except ValueError:
-                delay = 0.5 * (2 ** attempt)
+                delay = 0.5 * (2**attempt)
             await asyncio.sleep(delay)
         try:
             data = resp.json()
@@ -162,9 +163,7 @@ class TradingDeskClient:
     async def orderbook(self, token_id: str) -> dict:
         return await self._request("GET", f"/v1/markets/orderbook/{token_id}")
 
-    async def price_estimate(
-        self, token_id: str, side: str, amount: float | str, order_type: str = "FOK"
-    ) -> dict:
+    async def price_estimate(self, token_id: str, side: str, amount: float | str, order_type: str = "FOK") -> dict:
         return await self._request(
             "GET",
             f"/v1/markets/price-estimate/{token_id}",
@@ -200,8 +199,9 @@ class TradingDeskClient:
         condition_id: str | None = None,
     ) -> dict:
         assert_live_enabled()
-        from app.services.order_rules import validate_order
         from app.services.advanced_order_rules import validate_duration
+        from app.services.order_rules import validate_order
+
         validate_duration(order_type, expiration)
         await validate_order(self, token_id, condition_id, price, size)
         body: dict[str, Any] = {
@@ -217,12 +217,8 @@ class TradingDeskClient:
             body["expiration"] = expiration
         return await self._request("POST", "/v1/orders", json=body)
 
-    async def list_open_orders(
-        self, market: str | None = None, asset_id: str | None = None
-    ) -> dict:
-        return await self._request(
-            "GET", "/v1/orders", params={"market": market, "asset_id": asset_id}
-        )
+    async def list_open_orders(self, market: str | None = None, asset_id: str | None = None) -> dict:
+        return await self._request("GET", "/v1/orders", params={"market": market, "asset_id": asset_id})
 
     async def get_order(self, clob_order_id: str) -> dict:
         return await self._request("GET", f"/v1/orders/{clob_order_id}")
@@ -256,9 +252,7 @@ class TradingDeskClient:
 
     async def cancel_batch(self, order_ids: Iterable[str]) -> dict:
         assert_live_enabled()
-        return await self._request(
-            "POST", "/v1/orders/cancel-batch", json={"order_ids": list(order_ids)}
-        )
+        return await self._request("POST", "/v1/orders/cancel-batch", json={"order_ids": list(order_ids)})
 
     async def cancel_all(self) -> dict:
         assert_live_enabled()
@@ -294,13 +288,7 @@ class TradingDeskClient:
         )
 
     async def balance(self, asset_type: str | None = None, token_id: str | None = None) -> dict:
-        return await self._request(
-            "GET", "/v1/balance", params={"asset_type": asset_type, "token_id": token_id}
-        )
+        return await self._request("GET", "/v1/balance", params={"asset_type": asset_type, "token_id": token_id})
 
-    async def balance_sync(
-        self, asset_type: str | None = None, token_id: str | None = None
-    ) -> dict:
-        return await self._request(
-            "POST", "/v1/balance/sync", params={"asset_type": asset_type, "token_id": token_id}
-        )
+    async def balance_sync(self, asset_type: str | None = None, token_id: str | None = None) -> dict:
+        return await self._request("POST", "/v1/balance/sync", params={"asset_type": asset_type, "token_id": token_id})
