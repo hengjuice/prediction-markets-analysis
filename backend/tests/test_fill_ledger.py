@@ -384,8 +384,8 @@ def test_active_order_confirmed_delta_is_applied_once():
 
 
 def test_entry_topup_keeps_prior_shares_and_resets_provisional_price_source():
+    from app.services.managed_positions import Position as Candidate
     from app.services.managed_positions import _upsert_position
-    from app.services.team_signals import Position as Candidate
 
     async def case(session, factory):
         row = Position(

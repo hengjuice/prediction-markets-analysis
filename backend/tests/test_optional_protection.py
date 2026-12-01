@@ -11,9 +11,9 @@ from app.monitor import loop
 from app.schemas.pending_order import EditPendingOrderRequest
 from app.schemas.position import OpenPositionRequest, RiskAdjustRequest
 from app.services.advanced_order_rules import fixed_exit_reason
+from app.services.managed_positions import Position as Candidate
 from app.services.managed_positions import _upsert_position
 from app.services.pending_orders import apply_order_fill, edit_pending_order
-from app.services.team_signals import Position as Candidate
 from tests.test_trading_features import database_case, pending
 
 

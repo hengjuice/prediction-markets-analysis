@@ -21,22 +21,6 @@ export interface Position {
   closed_reason: string | null;
 }
 
-export interface ResolvedMarket {
-  market: string;
-  outcome: string;
-  shares: string;
-  entry: string;
-  result: string;
-  pnl: string;
-}
-
-export interface Balance {
-  balance: number | null;
-  allowances_enabled: number | null;
-  allowances_total: number | null;
-  available: boolean;
-}
-
 export interface StrategyConfigEntry {
   strategy_key: string;
   config: Record<string, number | string>;

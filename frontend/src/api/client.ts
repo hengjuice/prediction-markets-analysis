@@ -3,10 +3,10 @@
 import { BASE_URL, getJson, sendJson } from "./http";
 import { savedSubmissionReferences, sendOrderJson } from "./submissions";
 import type {
-  Balance, BulkCancellationResult, DiscoveryEvent, DiscoveryPage, EditPendingOrderRequest, ExecutionFill,
-  ExecutionReport, ExitPositionRequest, HistoryRange, MarketCategory, MarketPriceHistory, MarketPrices,
-  MarketSummary, OpenPositionRequest, OrderResult, OrderRow, PendingOrderRow, Portfolio, Position, Quote,
-  ResolvedMarket, RunLogEntry, StrategyConfigEntry, SubmissionStatus, TradingDeskStatus,
+  BulkCancellationResult, DiscoveryEvent, DiscoveryPage, EditPendingOrderRequest, ExecutionFill,
+  ExecutionReport, ExitPositionRequest, HistoryRange, MarketPriceHistory, MarketPrices,
+  OpenPositionRequest, OrderResult, OrderRow, PendingOrderRow, Portfolio, Position, Quote,
+  RunLogEntry, StrategyConfigEntry, SubmissionStatus, TradingDeskStatus,
 } from "./types";
 
 export * from "./types";
@@ -53,10 +53,6 @@ export const api = {
     sendJson<PendingOrderRow>(`/api/pending-orders/${id}/track`, "POST", {
       confirm: true, stop_loss: stopLoss, take_profit: takeProfit,
     }),
-  positions: (status: "open" | "closed" | "all" = "open") =>
-    getJson<Position[]>(`/api/positions?status=${status}`),
-  resolvedMarkets: () => getJson<ResolvedMarket[]>("/api/resolved-markets"),
-  balance: () => getJson<Balance>("/api/account/balance"),
   strategies: () => getJson<StrategyConfigEntry[]>("/api/strategies"),
   runs: () => getJson<RunLogEntry[]>("/api/runs"),
   liveStatus: () => getJson<{ live_trading: boolean }>("/api/config/live-status"),
@@ -68,12 +64,6 @@ export const api = {
   updateStrategyConfig: (key: string, config: Record<string, number | string>) =>
     sendJson<StrategyConfigEntry>(`/api/strategies/${key}/config`, "PUT", { config }),
 
-  browseMarkets: (keyword: string, category?: MarketCategory) => {
-    const params = new URLSearchParams();
-    if (keyword) params.set("keyword", keyword);
-    if (category) params.set("category", category);
-    return getJson<MarketSummary[]>(`/api/markets?${params.toString()}`);
-  },
   openPosition: (body: OpenPositionRequest) => sendOrderJson<OrderResult>("/api/positions/open", "POST", body),
 
   orders: () => getJson<OrderRow[]>("/api/orders"),
@@ -81,7 +71,6 @@ export const api = {
 
   quote: (tokenId: string, side: "buy" | "sell", amount: number) =>
     getJson<Quote>(`/api/markets/${tokenId}/quote?side=${side}&amount=${amount}`),
-  pendingOrders: () => getJson<PendingOrderRow[]>("/api/pending-orders"),
   cancelPendingOrder: (id: number) => sendJson<PendingOrderRow>(`/api/pending-orders/${id}/cancel`, "POST", {}),
   editPendingOrder: (id: number, body: EditPendingOrderRequest) =>
     body.price !== undefined || body.size !== undefined || body.time_in_force !== undefined || body.expiration !== undefined

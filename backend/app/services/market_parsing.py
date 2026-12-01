@@ -1,9 +1,4 @@
-"""Shared parsing helpers for the Trading Desk API's market JSON shapes.
-
-Extracted from ``SportsBettingBot``'s static methods and ``managed_team_bets``'s
-module-level helpers so both strategies (and the API layer) share one
-implementation instead of one importing the other's bot class for statics.
-"""
+"""Shared parsing helpers for the Trading Desk API's market JSON shapes."""
 
 from __future__ import annotations
 
@@ -119,8 +114,7 @@ _TEAM_QUESTION_RE = re.compile(r"Will (.+?) win(?: on| the|\?)", re.IGNORECASE)
 def extract_search_keyword(question: str) -> str | None:
     """Best-effort team/subject name pulled out of a "Will X win...?" style
     question, for use as a display label (see ``market_browser._group_title``).
-    Mirrors the display-label regex from the original ``managed_team_bets.py``
-    CLI. Returns ``None`` — deliberately, no fallback — when the question
+    Returns ``None`` — deliberately, no fallback — when the question
     isn't in that shape, since callers use this for a clean short name, not
     a search key; see ``market_search_keyword`` for the latter.
     """
@@ -133,9 +127,9 @@ def market_search_keyword(question: str) -> str | None:
     market — used to enrich a known token with live price/volume/liquidity/
     etc. (see ``market_metadata.fetch_price_and_metadata``).
 
-    A ``managed_team_bets`` position's stored question is prefixed with a
-    match date ("2026-09-16 | Will X win...?" — see ``team_signals.
-    find_positions``) that doesn't literally appear in the market's own
+    Positions entered by the former team-bets strategy have a stored
+    question prefixed with a match date ("2026-09-16 | Will X win...?")
+    that doesn't literally appear in the market's own
     question text server-side, so those need ``extract_search_keyword``'s
     team-name regex to strip it down to something that will actually match.
     Everything else (markets opened via the browser, or non-"Will X win"

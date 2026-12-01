@@ -29,7 +29,7 @@ import TradingDeskConnection from "../components/TradingDeskConnection";
 import SubmissionStatusPanel from "../components/SubmissionStatusPanel";
 import ExecutionHistory from "../components/ExecutionHistory";
 import TradingTools from "../components/TradingTools";
-import StrategyConfigEditor from "../components/StrategyConfigEditor";
+import TradingDefaultsEditor from "../components/TradingDefaultsEditor";
 import RunHistory from "../components/RunHistory";
 import { AccountCard, PortfolioCard } from "../components/AccountSummary";
 import { WORKSPACES, currentWorkspace, type Workspace } from "./workspaces";
@@ -447,13 +447,12 @@ export default function Dashboard() {
         <section hidden={workspace !== "watchlist"} aria-label="Watchlist" className="workspace-section"><TradingTools section="watchlist" /></section>
         <section hidden={workspace !== "settings"} aria-label="Settings" className="workspace-section">
           <TradingTools section="settings" />
-          <details className="card"><summary className="card-title">Strategy configuration</summary><div className="card">
-        <div className="card-title">Strategy Config</div>
+          <details className="card"><summary className="card-title">Trading defaults</summary><div className="card">
         {strategies === null ? (
           <p className="muted">Loading…</p>
         ) : (
           strategies.map((strategy) => (
-            <StrategyConfigEditor key={`${strategy.strategy_key}:${strategy.updated_at}`} entry={strategy} onSave={(config) => handleSaveStrategyConfig(strategy.strategy_key, config)} />
+            <TradingDefaultsEditor key={`${strategy.strategy_key}:${strategy.updated_at}`} entry={strategy} onSave={(config) => handleSaveStrategyConfig(strategy.strategy_key, config)} />
           ))
         )}
       </div></details>

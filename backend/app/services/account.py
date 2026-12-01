@@ -1,7 +1,4 @@
-"""Account/balance summary helpers.
-
-Ported from ``managed_team_bets.py``'s ``account_summary``.
-"""
+"""Account/balance summary helpers."""
 
 from __future__ import annotations
 

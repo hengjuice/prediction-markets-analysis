@@ -1,11 +1,10 @@
 """The recurring position-monitoring cycle.
 
-Adapted from ``managed_team_bets.py``'s ``monitor_positions()``: instead of
-rendering a ``rich.Live`` terminal table, each cycle's snapshot is broadcast
-over WebSocket, and stop-loss/take-profit thresholds are read per-position
-from the database (``Position.stop_loss`` / ``Position.take_profit``) rather
-than a single CLI-wide flag, so a future manual "adjust risk" endpoint can
-change them without restarting the loop.
+Each cycle reconciles exchange orders, prices every open position, fires
+automatic exits whose stop-loss, take-profit, trailing-stop or time trigger
+has been hit, and broadcasts a snapshot to the dashboard over WebSocket.
+Thresholds are read per position from the database, so risk edits apply
+without restarting the loop.
 """
 
 from __future__ import annotations

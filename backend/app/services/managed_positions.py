@@ -1,21 +1,14 @@
-"""Persisted, managed position *execution*: enter, exit, recover, reconcile.
+"""Managed position execution: enter, exit, recover and reconcile.
 
-Ported from the repo root's ``managed_team_bets.py``. The CLI/argparse/rich
-console shell is stripped; state now lives in the SQLAlchemy ``Position``
-table (via an ``AsyncSession``) instead of the original raw-sqlite3
-``PositionStore``. ``enter_positions``/``recover_positions``/
-``reconcile_positions`` are wired up by the Phase 2 background monitor task
-and Phase 3 manual-action endpoints; only ``resolved_market_rows`` is called
-by a Phase 1 read-only endpoint today.
-
-Signal generation (which team/market/side to bet on) lives separately in
-``team_signals.py`` — this module only acts on the ``Position`` candidates it
-returns, mirroring the find/act split ``sports_scanner.py`` already has.
+State lives in the SQLAlchemy ``Position`` table. ``enter_positions`` backs
+the order ticket's market buys; ``recover_positions`` and
+``reconcile_positions`` run from the background monitor.
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,7 +24,6 @@ from app.services.execution_accounting import closed_execution_rows, inventory_c
 from app.services.fill_ledger import cached_fills, cached_history, history_status
 from app.services.labels import resolve_market_label
 from app.services.order_lock import serialized_order_update
-from app.services.team_signals import Position
 
 __all__ = [
     "Position",
@@ -43,6 +35,19 @@ __all__ = [
     "resolved_market_rows",
     "closed_trade_rows",
 ]
+
+
+@dataclass
+class Position:
+    """An outcome to enter, before it is persisted as a ``PositionRow``."""
+
+    team: str
+    question: str
+    token_id: str
+    entry_price: float
+    shares: float
+    condition_id: str = ""
+    close_by: datetime | None = None
 
 
 async def conditional_shares(client: TradingDeskClient, token_id: str, refresh: bool = False) -> float:

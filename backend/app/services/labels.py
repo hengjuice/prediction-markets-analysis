@@ -1,9 +1,4 @@
-"""Single implementation of "resolve a token_id back to a team/outcome label".
-
-Replaces the two near-duplicate implementations that existed in the original
-``managed_team_bets.py`` (``recovered_market_label`` and an inline block
-inside ``resolved_market_rows``).
-"""
+"""Single implementation of "resolve a token_id back to a team/outcome label"."""
 
 from __future__ import annotations
 

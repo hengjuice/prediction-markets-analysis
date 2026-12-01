@@ -24,7 +24,7 @@ from app.api import (
     trading_tools,
     ws,
 )
-from app.api.strategies import DEFAULT_CONFIGS
+from app.api.strategies import DEFAULT_CONFIGS, TRADING_DEFAULTS_KEY
 from app.clients.trading_desk_client import TradingDeskClient, TradingDeskError
 from app.config import get_settings
 from app.db.base import ensure_schema_ready, session_factory
@@ -47,9 +47,9 @@ async def lifespan(app: FastAPI):
     app.state.trading_desk_client = client
     app.state.polymarket_discovery = PolymarketDiscovery()
 
-    poll_seconds = DEFAULT_CONFIGS["managed_team_bets"]["poll_seconds"]
+    poll_seconds = DEFAULT_CONFIGS[TRADING_DEFAULTS_KEY]["poll_seconds"]
     async with session_factory() as session:
-        row = await session.scalar(select(StrategyConfig).where(StrategyConfig.strategy_key == "managed_team_bets"))
+        row = await session.scalar(select(StrategyConfig).where(StrategyConfig.strategy_key == TRADING_DEFAULTS_KEY))
         if row is not None and "poll_seconds" in row.config_json:
             poll_seconds = row.config_json["poll_seconds"]
 
