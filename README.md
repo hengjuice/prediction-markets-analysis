@@ -1,4 +1,4 @@
-# Moreton Trading Console
+# Polymarket Trading Console
 
 A web dashboard for trading Polymarket prediction markets through the
 [Trading Desk API](docs/TRADER_GUIDE.md). You can:
