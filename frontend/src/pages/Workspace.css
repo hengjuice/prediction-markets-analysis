@@ -1,35 +1,7 @@
 [hidden] { display: none !important; }
 body { background: var(--bg); }
-.app-shell { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
-.workspace-sidebar { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 32px 18px 24px; background: var(--surface); border-right: 1px solid var(--border); }
-.workspace-brand { display: flex; gap: 11px; align-items: center; color: var(--text); text-decoration: none; font-size: 15px; font-weight: 750; margin-bottom: 44px; }
-.workspace-brand small { display: block; margin-top: 2px; font-size: 11px; color: var(--text-muted); font-weight: 450; }
-.workspace-brand .topbar-mark { width: 34px; height: 34px; background: var(--accent); box-shadow: none; }
-.nav-caption, .eyebrow { display: block; font-size: 10px; color: var(--text-muted); font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
-.nav-caption { margin: 0 12px 12px; }
-.workspace-sidebar nav { display: flex; flex-direction: column; gap: 6px; }
-.workspace-sidebar nav a { display: flex; gap: 12px; align-items: center; min-height: 46px; padding: 10px 13px; border-radius: 9px; color: var(--text-muted); text-decoration: none; font-weight: 550; font-size: 14px; }
-.workspace-sidebar nav a:hover { background: var(--surface-2); color: var(--text); }
-.workspace-sidebar nav a[aria-current="page"] { background: var(--accent-bg); color: var(--accent); font-weight: 700; }
-.nav-icon { width: 20px; font-size: 21px; line-height: 1; text-align: center; }
-.nav-count { margin-left: auto; background: var(--surface); border: 1px solid var(--border); font-size: 11px; padding: 1px 7px; border-radius: 6px; }
-.sidebar-note { margin-top: auto; border-top: 1px solid var(--border); padding: 22px 12px 0; }
-.sidebar-note .nav-caption { margin: 0 0 9px; }
-.sidebar-note strong { font-size: 13px; }
-.sidebar-note p { margin-top: 6px; font-size: 12px; color: var(--text-muted); line-height: 1.6; }
-.workspace-main.page { width: 100%; max-width: 1760px; min-width: 0; margin: 0 auto; padding: 34px clamp(20px, 3vw, 48px) 64px; }
-.workspace-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
-.workspace-header h1 { font-size: clamp(26px, 2.1vw, 34px); font-weight: 700; line-height: 1.25; margin: 8px 0 10px; letter-spacing: -.035em; }
-.workspace-header p { font-size: 14px; line-height: 1.6; max-width: 620px; }
-.header-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: flex-end; max-width: 340px; }
-.header-actions > a { text-decoration: none; }
-.header-actions .trading-desk-connection { flex-basis: 100%; justify-content: flex-end; margin: 0; font-size: 11px; }
-.environment-banner { padding: 12px 16px; font-size: 12px; margin-bottom: 24px; gap: 12px; }
-.environment-banner strong { white-space: nowrap; }
+.nav-caption { display: block; font-size: 10px; color: var(--text-muted); font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
 .last-updated { margin-left: auto; color: var(--text-muted); white-space: nowrap; font-size: 11px; }
-.workspace-section { min-width: 0; }
-.overview-summary { display: grid; grid-template-columns: minmax(210px, .65fr) minmax(0, 2fr); gap: 22px; margin-bottom: 24px; }
-.overview-summary > .card { margin-bottom: 0; }
 .card { min-width: 0; padding: 24px; margin-bottom: 24px; border-radius: 14px; box-shadow: var(--shadow-sm); animation: none; }
 .card-title { text-transform: none; letter-spacing: -.015em; color: var(--text); font-size: 16px; font-weight: 650; margin-bottom: 20px; gap: 12px; }
 .card-title > span.muted { font-size: 12px; border: 1px solid var(--border); border-radius: 20px; padding: 3px 9px; }
@@ -39,7 +11,6 @@ body { background: var(--bg); }
 .account-row { gap: 22px; }
 .stat-label { font-size: 11px; letter-spacing: .025em; text-transform: none; color: var(--text-muted); font-weight: 500; }
 .stat-value { font-size: 25px; line-height: 1.4; font-family: var(--sans); font-weight: 650; letter-spacing: -.025em; }
-.overview-summary .account-row { margin-bottom: 20px; }
 .lookback-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .lookback-chip { padding: 12px; font-size: 12px; border: 0; background: var(--surface-2); }
 .lookback-label { font-size: 10px; color: var(--text-muted); }
@@ -56,9 +27,6 @@ td.market-cell { display: table-cell; }
 table .btn { white-space: nowrap; }
 .table-pagination { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 18px; font-size: 12px; color: var(--text-muted); }
 .table-pagination > div { display: flex; align-items: center; gap: 10px; }
-.section-tabs { display: flex; gap: 6px; padding: 5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 11px; width: fit-content; max-width: 100%; margin: 0 0 24px; overflow-x: auto; }
-.section-tabs button { border: 0; padding: 10px 16px; border-radius: 7px; white-space: nowrap; color: var(--text-muted); background: transparent; font-size: 13px; cursor: pointer; }
-.section-tabs button.active { color: var(--text); background: var(--surface); box-shadow: var(--shadow-sm); font-weight: 650; }
 .btn { min-height: 38px; padding: 9px 15px; font-size: 12px; border-radius: 8px; box-shadow: none; }
 .btn-small { min-height: 32px; padding: 6px 11px; font-size: 11px; }
 .btn-primary, .btn-danger { color: #fff; }
@@ -99,32 +67,7 @@ details.card[open] > summary::after { content: '−'; }
 .skip-link { position: fixed; top: -100px; left: 20px; z-index: 2000; background: var(--surface); padding: 12px; }
 .skip-link:focus { top: 10px; }
 :where(a, button, input, select, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-@media (max-width: 1200px) {
-  .app-shell { grid-template-columns: 182px minmax(0, 1fr); }
-  .workspace-sidebar { padding: 28px 12px; }
-  .workspace-brand { gap: 8px; font-size: 13px; }
-  .workspace-brand small { font-size: 10px; }
-  .workspace-main.page { padding: 28px 22px 50px; }
-  .overview-summary { grid-template-columns: 1fr; gap: 18px; }
-  .overview-summary .account-row { margin-bottom: 0; }
-  .header-actions { max-width: 250px; }
-}
 @media (max-width: 760px) {
-  .app-shell { display: block; }
-  .workspace-sidebar { position: static; height: auto; padding: 16px; border-right: 0; border-bottom: 1px solid var(--border); }
-  .workspace-brand { margin: 0 0 16px; font-size: 15px; }
-  .workspace-sidebar > .nav-caption, .sidebar-note { display: none; }
-  .workspace-sidebar nav { flex-direction: row; overflow-x: auto; gap: 4px; }
-  .workspace-sidebar nav a { padding: 9px 11px; min-height: 40px; gap: 7px; white-space: nowrap; font-size: 12px; }
-  .nav-icon { font-size: 17px; width: 16px; }
-  .nav-count { display: none; }
-  .workspace-main.page { padding: 24px 16px 40px; }
-  .workspace-header { align-items: flex-start; flex-direction: column; gap: 18px; margin-bottom: 20px; }
-  .header-actions { max-width: none; width: 100%; justify-content: flex-start; }
-  .header-actions .trading-desk-connection { flex-basis: auto; justify-content: flex-start; }
-  .workspace-header h1 { font-size: 28px; }
-  .environment-banner { align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; }
-  .environment-banner .last-updated { display: none; }
   .card { padding: 20px 16px; margin-bottom: 18px; }
   .lookback-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lookback-chip { padding: 10px; }
@@ -135,7 +78,6 @@ details.card[open] > summary::after { content: '−'; }
   .modal-actions { bottom: -20px; margin: 20px -20px -20px; padding: 16px 20px; }
   .modal .field-grid { grid-template-columns: 1fr; }
   .column-menu { max-width: min(90vw, 360px); grid-template-columns: 1fr; }
-  .section-tabs { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
@@ -165,10 +107,6 @@ details.card[open] > summary::after { content: '−'; }
 @media (max-width: 760px) { .market-row { padding: 16px; } .market-filter-panel summary span { display: block; margin: 7px 0 0; } }
 
 .subsection-title { font-size: 15px; margin: 28px 0 12px; }
-@media (max-width: 760px) {
-  .workspace-sidebar nav { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow: visible; }
-  .workspace-sidebar nav a { flex-direction: column; justify-content: center; gap: 7px; padding: 8px 3px; font-size: 11px; }
-}
 
 .value-flash{display:inline-block;padding:5px 7px;margin:-5px -7px;border-radius:5px;font-variant-numeric:tabular-nums}
 .value-flash.tick-up{animation:tick-up 850ms ease-out}.value-flash.tick-down{animation:tick-down 850ms ease-out}

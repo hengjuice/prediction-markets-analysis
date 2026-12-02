@@ -144,7 +144,7 @@ How each part of the console behaves. For setup and running, see the
 
 ## Risk controls
 
-Under **Settings → Trading controls**:
+In the **Trading controls** panel:
 
 - **Pause new buys** stops buys immediately; sells, cancels and monitoring
   continue.
@@ -189,7 +189,7 @@ Optional. With matching Polymarket API keys in `backend/.env`
 backend listens to your private order and trade events and refreshes fills and
 orders immediately. The keys must belong to the same wallet Trading Desk uses;
 the Trading Desk login token is not a substitute. Events only trigger the normal
-REST checks, which keep running if the feed is off or fails. **Settings → System
+REST checks, which keep running if the feed is off or fails. **Trading controls → System
 status** shows whether the feed is configured, connected and receiving events.
 
 ## Reliability
@@ -198,6 +198,6 @@ status** shows whether the feed is configured, connected and receiving events.
   with backoff. Order placements and cancels are never retried automatically.
 - The monitor and each worker log failures and retry on their own schedule; one
   failing doesn't stop the others.
-- **Settings → System status** shows the feed, fill sync, outstanding orders and
+- **Trading controls → System status** shows the feed, fill sync, outstanding orders and
   unresolved submissions.
 - The start script refuses to start a second copy over ports already in use.

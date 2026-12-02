@@ -215,20 +215,33 @@ All settings live in `backend/.env`.
 | `CORS_ORIGINS` | no | Browser addresses allowed to call the backend. Default `["http://localhost:5173"]`. Add your LAN address here if you open the dashboard from another device. |
 | `POLYMARKET_USER_STREAM_ENABLED` and `POLYMARKET_API_KEY` / `_SECRET` / `_PASSPHRASE` | no | Optional private Polymarket feed that speeds up fill detection. The keys must belong to the same wallet Trading Desk uses. |
 
-In the dashboard, **Settings → Trading defaults** sets the order ticket's
+In the dashboard, the **Trading defaults** panel sets the order ticket's
 default amount, stop-loss and take-profit, and how often the position monitor
-runs. **Settings → Trading controls** has optional risk limits and a switch to
+runs. The **Trading controls** panel has optional risk limits and a switch to
 pause new buys.
 
 ## Using the dashboard
 
-| Workspace | What you'll find |
+The dashboard is a dockable workspace built with
+[Dockview](https://github.com/dockview/dockview). Every view is a panel: drag a
+tab to split, stack or float it, drag the gaps between panels to resize them,
+and close what you don't need. Your arrangement is saved in the browser and
+restored on the next visit.
+
+- **Layout** buttons in the toolbar (Trading, Markets, Review, Settings)
+  replace the current arrangement with a preset.
+- **Panels** opens any panel, or brings an open one to the front.
+- Orders that still need review stay in a strip above the workspace, whichever
+  panels are open.
+
+| Panel | What you'll find |
 | --- | --- |
-| Overview | Balance, portfolio value, open positions (with stop/target controls) and open orders. |
+| Account, Portfolio | Balance, allowances, portfolio value and performance over time. |
+| Positions, Open orders | Open positions (with stop/target controls) and pending limit orders. |
 | Markets | Polymarket search and categories, live prices, price charts, and the order ticket. |
-| Activity | Closed positions, confirmed fills, performance and funding, and order submissions. |
 | Watchlist | Outcomes you follow, with price, spread, liquidity and end-time alerts. |
-| Settings | Trading defaults, risk controls, system status and run history. |
+| Closed positions, Executions, Performance, Submissions | Completed positions, confirmed fills, performance and funding, and order submissions. |
+| Trading controls, Trading defaults, Run history | Risk controls, system status, default stake and protection, and run history. |
 
 For how each feature behaves (order sizing, duplicate-order protection,
 accounting rules, live prices, alerts), see [docs/FEATURES.md](docs/FEATURES.md).
@@ -268,7 +281,8 @@ frontend/
     api/        typed backend client
     components/ tables, order ticket, modals
     hooks/      live data (WebSockets, quotes)
-    pages/      Dashboard and workspaces
+    pages/      Dashboard shell (toolbar, dock, modals)
+    workspace/  Dockview panels, presets and theme
   tests/        node:test suite
 docs/           Trading Desk API guide, Postman collection, feature details
 scripts/        start/stop helpers
