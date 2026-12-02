@@ -13,41 +13,105 @@ import {
 } from "../api/client";
 import { usePositionsSocket, type LivePendingOrder, type LivePosition } from "../hooks/usePositionsSocket";
 import { useToasts } from "../hooks/useToasts";
-import PositionsTable from "../components/PositionsTable";
-import PendingOrdersTable from "../components/PendingOrdersTable";
-import OrderHistoryTable from "../components/OrderHistoryTable";
-import MarketBrowser from "../components/MarketBrowser";
+import { DockviewReact, themeLightSpaced, type DockviewApi, type DockviewReadyEvent, type DockviewTheme, type IWatermarkPanelProps } from "dockview-react";
+import "dockview-react/dist/styles/dockview.css";
 import OpenPositionModal from "../components/OpenPositionModal";
 import ExitModal from "../components/ExitModal";
 import type { Duration } from "../components/orderDurationRules";
-import type { EditTerms } from "../components/EditOrderModal";
-import EditOrderModal from "../components/EditOrderModal";
+import EditOrderModal, { type EditTerms } from "../components/EditOrderModal";
 import ToastStack from "../components/ToastStack";
 import TrackOrderModal from "../components/TrackOrderModal";
 import BulkCancelModal, { type BulkCancelRequest } from "../components/BulkCancelModal";
 import TradingDeskConnection from "../components/TradingDeskConnection";
 import SubmissionStatusPanel from "../components/SubmissionStatusPanel";
-import ExecutionHistory from "../components/ExecutionHistory";
-import TradingTools from "../components/TradingTools";
-import TradingDefaultsEditor from "../components/TradingDefaultsEditor";
-import RunHistory from "../components/RunHistory";
-import { AccountCard, PortfolioCard } from "../components/AccountSummary";
-import { WORKSPACES, currentWorkspace, type Workspace } from "./workspaces";
+import { DashboardContext, type DashboardState } from "../workspace/DashboardContext";
+import { PANEL_COMPONENTS } from "../workspace/panelComponents";
+import { PANELS, type PanelId } from "../workspace/panelRegistry";
+import { PRESETS, applyPreset, loadLayout, saveLayout, showPanel, type PresetId } from "../workspace/layouts";
 import "./Dashboard.css";
 import "./Workspace.css";
+import "../workspace/Dock.css";
 
 const POLL_INTERVAL_MS = 30_000;
+const DARK_QUERY = "(prefers-color-scheme: dark)";
 
+/** Dockview's spaced theme, recoloured from the app's own tokens in Dock.css. */
+function useDockTheme(): DockviewTheme {
+  const [dark, setDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
+  useEffect(() => {
+    const query = window.matchMedia(DARK_QUERY);
+    const update = () => setDark(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return { ...themeLightSpaced, name: "console", colorScheme: dark ? "dark" : "light", gap: 8 };
+}
+
+function EmptyWorkspace({ containerApi }: IWatermarkPanelProps) {
+  return <div className="dock-empty">
+    <h2>No panels open</h2>
+    <p>Pick a layout, or open individual panels from the Panels menu.</p>
+    <div>{PRESETS.map(preset => <button key={preset.id} className="btn" onClick={() => applyPreset(containerApi, preset.id)}>{preset.label} layout</button>)}</div>
+  </div>;
+}
+
+function PanelMenu({ dock }: { dock: DockviewApi | null }) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!dock) return;
+    const sync = () => setOpen(new Set(dock.panels.map(panel => panel.id)));
+    sync();
+    const subscriptions = [dock.onDidAddPanel(sync), dock.onDidRemovePanel(sync)];
+    return () => subscriptions.forEach(subscription => subscription.dispose());
+  }, [dock]);
+  useEffect(() => {
+    const close = (event: PointerEvent) => {
+      if (menuRef.current?.open && !menuRef.current.contains(event.target as Node)) menuRef.current.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, []);
+  function choose(id: PanelId) {
+    if (!dock) return;
+    showPanel(dock, id);
+    if (menuRef.current) menuRef.current.open = false;
+  }
+  const groups = [...new Set(PANELS.map(panel => panel.group))];
+  return <details className="panel-menu" ref={menuRef}>
+    <summary className="btn">Panels <span aria-hidden="true">▾</span></summary>
+    <div className="panel-menu-list" role="menu">
+      {groups.map(group => <div key={group} role="group" aria-label={group}>
+        <span className="nav-caption">{group}</span>
+        {PANELS.filter(panel => panel.group === group).map(panel =>
+          <button key={panel.id} role="menuitem" onClick={() => choose(panel.id)} disabled={!dock}>
+            <span className={`panel-menu-check ${open.has(panel.id) ? "on" : ""}`} aria-hidden="true" />
+            <span><strong>{panel.title}</strong><small>{panel.description}</small></span>
+            <span className="panel-menu-action">{open.has(panel.id) ? "Show" : "Open"}</span>
+          </button>)}
+      </div>)}
+    </div>
+  </details>;
+}
 
 export default function Dashboard() {
-  const [workspace, setWorkspace] = useState<Workspace>(currentWorkspace);
-  const [activityView, setActivityView] = useState("history");
-  useEffect(() => {
-    const update = () => { setWorkspace(currentWorkspace()); window.scrollTo({ top: 0, behavior: "auto" }); };
-    window.addEventListener("hashchange", update);
-    return () => window.removeEventListener("hashchange", update);
+  const dockTheme = useDockTheme();
+  const [dock, setDock] = useState<DockviewApi | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const onDockReady = useCallback((event: DockviewReadyEvent) => {
+    const dockApi = event.api;
+    if (!loadLayout(dockApi)) applyPreset(dockApi, "trading");
+    dockApi.onDidLayoutChange(() => {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => saveLayout(dockApi), 300);
+    });
+    setDock(dockApi);
   }, []);
-  const activeWorkspace = WORKSPACES.find(item => item.id === workspace)!;
+
+  function choosePreset(preset: PresetId) {
+    if (dock) applyPreset(dock, preset);
+  }
 
   const { snapshot, connected, acknowledgeOrder, acknowledgeRisk } = usePositionsSocket();
   const [orders, setOrders] = useState<OrderRow[] | null>(null);
@@ -349,118 +413,55 @@ export default function Dashboard() {
 
   const managedDefaults = strategies?.find((s) => s.strategy_key === "managed_team_bets")?.config ?? {};
 
+  const dashboard: DashboardState = {
+    account, portfolio, positions, pendingOrders, orders, strategies, runs, liveTrading, cancellingId, bulkBusy,
+    onAdjustRisk: handleAdjustRisk,
+    onExit: (position) => { setExitCheckingId(null); setExitError(null); setExitTarget(position); },
+    onEditOrder: (order) => { setEditCheckingId(null); setEditError(null); setEditTarget(order); },
+    onTrackOrder: (order) => { setTrackError(null); setTrackTarget(order); },
+    onCancelOrder: handleCancelPendingOrder,
+    onBulkCancel: openBulkCancel,
+    onSelectOutcome: (market, outcome) => { setOpenCheckingId(null); setOpenError(null); setOpenTarget({ market, outcome }); },
+    onSaveStrategyConfig: handleSaveStrategyConfig,
+    onSubmissionsResolved,
+  };
+
   return (
-    <div className="app-shell">
-      <a className="skip-link" href="#workspace-content" onClick={event => { event.preventDefault(); document.getElementById("workspace-content")?.focus(); }}>Skip to content</a>
-      <aside className="workspace-sidebar">
-        <a className="workspace-brand" href="#overview"><span className="topbar-mark">TC</span><span>Trading Console<small>Prediction markets</small></span></a>
-        <span className="nav-caption">Workspace</span>
-        <nav aria-label="Main navigation">{WORKSPACES.map(item => <a key={item.id} href={`#${item.id}`} aria-current={workspace === item.id ? "page" : undefined}>
-          <span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.label}</span>
-          {item.id === "overview" && !!positions?.length && <span className="nav-count">{positions.length}</span>}
-        </a>)}</nav>
-        <div className="sidebar-note"><span className="nav-caption">Trading environment</span>
-          <strong>{liveTrading === true ? "Live trading" : liveTrading === false ? "Read-only mode" : "Checking connection"}</strong>
-          <p>{liveTrading ? "Order confirmations use real funds." : "Orders require live trading to be enabled."}</p>
-        </div>
-      </aside>
-      <main className="page workspace-main" id="workspace-content" tabIndex={-1}>
-        <header className="workspace-header">
-          <div><span className="eyebrow">Workspace / {activeWorkspace.label}</span><h1>{activeWorkspace.title}</h1><p className="muted">{activeWorkspace.description}</p></div>
-          <div className="header-actions"><a className="btn btn-primary" href="#markets">+ New order</a>
-            <span className="status"><span className={`status-dot ${connected ? "on" : ""}`} />{connected ? "Live updates" : "Reconnecting…"}</span>
-            <TradingDeskConnection />
-          </div>
-        </header>
-        {liveTrading !== null && <div className={`banner environment-banner ${liveTrading ? "warn" : "ok"}`}>
-          <strong>{liveTrading ? "Live trading" : "Read-only mode"}</strong><span>{liveTrading ? "Order confirmations place real trades." : "Order placement, cancellation, and automatic exits are disabled."}</span>
+    <div className="console-shell">
+      <a className="skip-link" href="#workspace-content" onClick={event => { event.preventDefault(); document.getElementById("workspace-content")?.focus(); }}>Skip to workspace</a>
+      <header className="console-bar">
+        <div className="console-brand"><span className="topbar-mark">TC</span><span>Trading Console<small>Prediction markets</small></span></div>
+        <nav className="preset-switch" aria-label="Workspace layouts">
+          <span className="nav-caption">Layout</span>
+          {PRESETS.map(preset => <button key={preset.id} title={`${preset.description}. Replaces the current arrangement.`} onClick={() => choosePreset(preset.id)} disabled={!dock}>{preset.label}</button>)}
+        </nav>
+        <PanelMenu dock={dock} />
+        <div className="console-status">
+          {liveTrading !== null && <span className={`env-pill ${liveTrading ? "live" : "read-only"}`}
+            title={liveTrading ? "Order confirmations place real trades." : "Order placement, cancellation, and automatic exits are disabled."}>
+            {liveTrading ? "Live trading" : "Read-only mode"}</span>}
+          <span className="status"><span className={`status-dot ${connected ? "on" : ""}`} />{connected ? "Live updates" : "Reconnecting…"}</span>
+          <TradingDeskConnection />
           {snapshot && <time className="last-updated">Updated {new Date(snapshot.updated_at).toLocaleTimeString()}</time>}
-        </div>}
+        </div>
+        <button className="btn btn-primary" disabled={!dock} onClick={() => dock && showPanel(dock, "markets")}>+ New order</button>
+      </header>
+      {(snapshot?.order_sync_error || error) && <div className="console-banners">
         {snapshot?.order_sync_error && <div className="banner warn">{snapshot.order_sync_error}</div>}
         {error && <div className="banner error">Failed to reach backend: {error}</div>}
-        <SubmissionStatusPanel compact={workspace !== "activity" || activityView !== "submissions"} onResolved={onSubmissionsResolved} />
-        <section hidden={workspace !== "overview"} aria-label="Portfolio overview" className="workspace-section">
-          <div className="overview-summary"><AccountCard account={account} /><div className="card">
-        <div className="card-title">Portfolio</div>
-        <PortfolioCard portfolio={portfolio} />
-      </div></div>
-          <div className="card">
-        <div className="card-title">
-          Open Positions
-          {positions && <span className="muted">{positions.length} open</span>}
-        </div>
-        {positions === null ? (
-          <p className="muted">Connecting…</p>
-        ) : positions.length === 0 ? (
-          <p className="muted">No open positions.</p>
-        ) : (
-          <PositionsTable positions={positions} onAdjustRisk={handleAdjustRisk} onExit={(position) => { setExitCheckingId(null); setExitError(null); setExitTarget(position); }} />
-        )}
-      </div>
-          <div className="card">
-        <div className="card-title">
-          Open Orders
-          {pendingOrders && <span className="muted">{pendingOrders.length} pending</span>}
-        </div>
-        <details className="help-disclosure"><summary>About tracked and unmanaged orders</summary><p>Orders found on the exchange remain unmanaged until you choose Track. They can still fill when live trading is disabled.</p></details>
-        {pendingOrders === null ? (
-          <p className="muted">Connecting…</p>
-        ) : pendingOrders.length === 0 ? (
-          <p className="muted">No pending limit orders.</p>
-        ) : (
-          <PendingOrdersTable
-            orders={pendingOrders}
-            onEdit={(order) => { setEditCheckingId(null); setEditError(null); setEditTarget(order); }}
-            onTrack={(order) => { setTrackError(null); setTrackTarget(order); }}
-            onCancel={handleCancelPendingOrder}
-            cancellingId={cancellingId}
-            canCancel={liveTrading === true}
-            bulkBusy={bulkBusy}
-            onCancelSelected={(orders) => openBulkCancel("selected", orders)}
-            onCancelMarket={() => openBulkCancel("market", pendingOrders)}
+      </div>}
+      <div className="attention-strip"><SubmissionStatusPanel compact onResolved={onSubmissionsResolved} /></div>
+      <main className="dock-host" id="workspace-content" tabIndex={-1} aria-label="Workspace">
+        <DashboardContext.Provider value={dashboard}>
+          <DockviewReact
+            theme={dockTheme}
+            components={PANEL_COMPONENTS}
+            watermarkComponent={EmptyWorkspace}
+            onReady={onDockReady}
           />
-        )}
-      </div>
-        </section>
-        <section hidden={workspace !== "markets"} aria-label="Market discovery" className="workspace-section"><div className="card">
-        <div className="card-title">Market discovery <span className="muted">Polymarket</span></div>
-        <MarketBrowser active={workspace==="markets"} onSelectOutcome={(market, outcome) => { setOpenCheckingId(null); setOpenError(null); setOpenTarget({ market, outcome }); }} />
-      </div></section>
-        <section hidden={workspace !== "activity"} aria-label="Trading activity" className="workspace-section">
-          <nav className="section-tabs" aria-label="Activity views">{[["history","Closed positions"],["fills","Executions"],["performance","Performance & funding"],["submissions","Submissions"]].map(([id,label]) =>
-            <button key={id} className={activityView === id ? "active" : ""} onClick={() => setActivityView(id)} aria-pressed={activityView === id}>{label}</button>)}</nav>
-          <div hidden={activityView !== "history"}><div className="card">
-        <div className="card-title">Order History</div>
-        <details className="help-disclosure"><summary>How profit and fees are calculated</summary><p>Confirmed fills with average entry/exit prices. Net PnL subtracts recorded trading fees; unavailable fees or incomplete cost basis leave net PnL blank. Resolved holdings show settlement entitlement, not proof of redemption. Deposits, transfers, and redemption costs are excluded.</p></details>
-        {orders === null ? (
-          <p className="muted">Loading…</p>
-        ) : orders.length === 0 ? (
-          <p className="muted">No closed positions yet.</p>
-        ) : (
-          <OrderHistoryTable orders={orders} />
-        )}
-      </div></div>
-          <div hidden={activityView !== "fills"}><ExecutionHistory /></div>
-          <div hidden={activityView !== "performance"}><TradingTools section="performance" /></div>
-          {activityView === "submissions" && <p className="muted">Saved submissions are shown above. Uncertain orders remain visible across the workspace until reviewed.</p>}
-        </section>
-        <section hidden={workspace !== "watchlist"} aria-label="Watchlist" className="workspace-section"><TradingTools section="watchlist" /></section>
-        <section hidden={workspace !== "settings"} aria-label="Settings" className="workspace-section">
-          <TradingTools section="settings" />
-          <details className="card"><summary className="card-title">Trading defaults</summary><div className="card">
-        {strategies === null ? (
-          <p className="muted">Loading…</p>
-        ) : (
-          strategies.map((strategy) => (
-            <TradingDefaultsEditor key={`${strategy.strategy_key}:${strategy.updated_at}`} entry={strategy} onSave={(config) => handleSaveStrategyConfig(strategy.strategy_key, config)} />
-          ))
-        )}
-      </div></details>
-          <details className="card"><summary className="card-title">Run history</summary><div className="card">
-        <div className="card-title">Run History</div>
-        <RunHistory runs={runs} />
-      </div></details>
-        </section>
+        </DashboardContext.Provider>
+      </main>
+
       {exitTarget && (
         <ExitModal
           position={exitTarget}
@@ -516,7 +517,6 @@ export default function Dashboard() {
         onClose={() => { setBulkTarget(null); setBulkResult(null); setBulkError(null); }} />}
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
-      </main>
     </div>
   );
 }

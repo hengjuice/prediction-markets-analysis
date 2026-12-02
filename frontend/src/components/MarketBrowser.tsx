@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, type MarketOutcome, type MarketSummary, type DiscoveryEvent, type DiscoveryMarket, type DiscoveryPage } from "../api/client";
 import { useDialog } from "../hooks/useDialog";
 import "./PolymarketBrowser.css";
@@ -132,6 +133,6 @@ export default function MarketBrowser({onSelectOutcome,active=true}:{onSelectOut
       })}</div>}
     <div className="discovery-pagination"><button className="btn" disabled={page===1||loading} onClick={()=>setPage(n=>n-1)}>← Previous</button><span>Page {page}</span><button className="btn" disabled={!current?.has_more||loading} onClick={()=>setPage(n=>n+1)}>Next →</button></div>
     <p className="discovery-footnote">Event list refreshes every 15 seconds while visible{current ? ` · Checked ${new Date(current.fetched_at).toLocaleTimeString()}` : ""}. Prices stream from Polymarket CLOB with a five-second polling fallback. Marks use the bid/ask midpoint, or the last trade for spreads above 10¢. Estimates and stale prices are labelled; displayed marks are not guaranteed execution prices.</p>
-    {detail&&<EventDetail key={detail} active={active&&pageVisible} id={detail} onClose={()=>setDetail(null)} onSelect={select} onWatch={watch}/>}
+    {detail&&createPortal(<EventDetail key={detail} active={active&&pageVisible} id={detail} onClose={()=>setDetail(null)} onSelect={select} onWatch={watch}/>,document.body)}
   </div>;
 }
